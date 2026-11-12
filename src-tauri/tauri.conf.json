@@ -1,0 +1,56 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "build": {
+    "beforeDevCommand": {
+      "script": "scripts\\build_tauri_sidecar.cmd && scripts\\run_desktop_dev.cmd",
+      "cwd": ".."
+    },
+    "beforeBuildCommand": {
+      "script": "scripts\\build_tauri_sidecar.cmd && scripts\\build_desktop.cmd",
+      "cwd": ".."
+    },
+    "devUrl": "http://127.0.0.1:5173",
+    "frontendDist": "../apps/desktop/dist"
+  },
+  "productName": "Zeny",
+  "version": "0.1.0",
+  "identifier": "com.santhosh.zeny",
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Zeny - Beyond the Inbox",
+        "width": 1280,
+        "height": 800,
+        "minWidth": 960,
+        "minHeight": 600,
+        "resizable": true,
+        "fullscreen": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' asset: http://asset.localhost data:; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; base-uri 'self'",
+      "capabilities": ["default"]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ],
+    "externalBin": ["binaries/aura_backend"],
+    "windows": {
+      "nsis": {
+        "displayLanguageSelector": false,
+        "languages": ["English"]
+      },
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      }
+    }
+  }
+}

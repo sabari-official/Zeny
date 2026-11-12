@@ -1,0 +1,877 @@
+import React, { useState, useMemo, useEffect, useCallback, useRef } from "react";
+import { Header } from "./components/layout/Header";
+import { Sidebar } from "./components/layout/Sidebar";
+import { Toolbar } from "./components/layout/Toolbar";
+import { EmailRowList } from "./components/layout/EmailRowList";
+import { ReadingPane } from "./components/layout/ReadingPane";
+import { ComposeModal } from "./components/layout/ComposeModal";
+import { AssistantDrawer } from "./components/layout/AssistantDrawer";
+import { TasksDrawer, ActionItemUI } from "./components/layout/TasksDrawer";
+import { BrainConsoleView } from "./components/layout/BrainConsoleView";
+import { AuraIntroScreen } from "./components/layout/AuraIntroScreen";
+import { EmailItem, AccountItem, AIClassificationMetadata, CategoryKey, SubcategoryKey } from "./types";
+import { classifyEmail, CATEGORY_DEFINITIONS } from "./services/classificationEngine";
+import { secureFetch } from "./services/apiClient";
+import { ArrowLeft } from "lucide-react";
+
+const ACCOUNT_COLORS = ["#0B57D0", "#137333", "#9333EA", "#D93025", "#B06000", "#007B83"];
+const EMAIL_PAGE_SIZE = 100;
+
+interface RawEmailResponse {
+  id: string;
+  gmail_account_id: string;
+  thread_id: string;
+  from_name: string | null;
+  from_address: string;
+  subject: string | null;
+  snippet: string | null;
+  internal_date: string;
+  is_unread: boolean;
+  is_starred: boolean;
+  provider_labels: string[];
+  ai_category?: CategoryKey | null;
+  ai_subcategory?: SubcategoryKey | null;
+  ai_priority?: "critical" | "high" | "normal" | "low" | null;
+  ai_intent?: string | null;
+  ai_summary?: string | null;
+  is_urgent?: boolean;
+  needs_reply_soon?: boolean;
+  is_action_required?: boolean;
+}
+
+interface RawEmailDetailResponse extends RawEmailResponse {
+  body_text: string | null;
+  body_html_sanitized?: string | null;
+  recipients: Array<{ type: string; name: string | null; address: string }>;
+  attachments: Array<{ id: string; filename: string; mime_type: string; size_bytes: number }>;
+  suggested_replies?: string[];
+}
+
+interface RawTaskResponse {
+  id: string;
+  title: string;
+  description: string | null;
+  due_at: string | null;
+  due_date_evidence: string | null;
+  status: ActionItemUI["status"];
+  confidence: number | null;
+}
+
+export const App: React.FC = () => {
+  // Theme state: light or dark
+  const [theme, setTheme] = useState<"light" | "dark">(() => {
+    const saved = localStorage.getItem("zeny_theme");
+    return saved === "dark" || saved === "light" ? saved : "light";
+  });
+
+  useEffect(() => {
+    document.documentElement.classList.toggle("dark", theme === "dark");
+    localStorage.setItem("zeny_theme", theme);
+  }, [theme]);
+
+  const toggleTheme = () => {
+    setTheme((prev) => (prev === "light" ? "dark" : "light"));
+  };
+
+  // Startup intro plays once per session so reloads and updates are instant
+  const [isIntroActive, setIsIntroActive] = useState(() => {
+    return !sessionStorage.getItem("zeny_intro_seen");
+  });
+
+  // Search & Navigation
+  const [searchQuery, setSearchQuery] = useState("");
+  const [emailSearchQuery, setEmailSearchQuery] = useState("");
+  const [emailOffset, setEmailOffset] = useState(0);
+  const [hasNextEmailPage, setHasNextEmailPage] = useState(false);
+  const [currentView, setCurrentView] = useState("stream:all");
+  const [activeQuickFilter, setActiveQuickFilter] = useState("all");
+  const [sortBy, setSortBy] = useState("newest");
+
+  // Selection & Details
+  const [selectedEmail, setSelectedEmail] = useState<EmailItem | null>(null);
+
+  // Multi-Account Scope ("all" or specific account_id)
+  const [selectedAccountId, setSelectedAccountId] = useState<string | "all">("all");
+
+  // Compose Modal State
+  const [composeState, setComposeState] = useState<{
+    isOpen: boolean;
+    initialTo?: string;
+    initialSubject?: string;
+    initialBody?: string;
+    contextEmailId?: string;
+    accountId?: string;
+  }>({ isOpen: false });
+
+  // Drawers & Views
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const [isTasksOpen, setIsTasksOpen] = useState(false);
+  const [isAssistantOpen, setIsAssistantOpen] = useState(false);
+  const [assistantPrivacyMode, setAssistantPrivacyMode] = useState<"local_only" | "cloud_allowed">("local_only");
+  const [isBrainConsoleOpen, setIsBrainConsoleOpen] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+  const [syncNotice, setSyncNotice] = useState<{ kind: "success" | "error"; message: string } | null>(null);
+  const [mailLoadErrors, setMailLoadErrors] = useState<string[]>([]);
+  const latestLoadId = useRef(0);
+
+  // Dynamic Data
+  const [accounts, setAccounts] = useState<AccountItem[]>([]);
+  const [emails, setEmails] = useState<EmailItem[]>([]);
+  const [tasks, setTasks] = useState<ActionItemUI[]>([]);
+
+  useEffect(() => {
+    const timeout = window.setTimeout(() => {
+      setEmailSearchQuery(searchQuery.trim());
+      setEmailOffset(0);
+    }, 300);
+    return () => window.clearTimeout(timeout);
+  }, [searchQuery]);
+
+  // Load persisted accounts, mail and task records from the backend.
+  const loadData = useCallback(async (isSilent = false) => {
+    const loadId = ++latestLoadId.current;
+    if (!isSilent && emails.length === 0) {
+      setIsLoading(true);
+    }
+    setMailLoadErrors([]);
+    try {
+      const accRes = await secureFetch<Array<{ id: string; email_address: string; status: string; granted_scopes?: string[] }>>("/accounts");
+      if (loadId !== latestLoadId.current) return;
+      if (!accRes.ok || !Array.isArray(accRes.data)) {
+        setAccounts([]);
+        setEmails([]);
+        setHasNextEmailPage(false);
+        setMailLoadErrors(["Gmail account list"]);
+        return;
+      }
+      const loadedAccounts: AccountItem[] = (accRes.ok && Array.isArray(accRes.data) ? accRes.data : []).map(
+        (acc, idx) => ({
+          id: acc.id,
+          email_address: acc.email_address,
+          status: acc.status,
+          color: ACCOUNT_COLORS[idx % ACCOUNT_COLORS.length],
+          granted_scopes: acc.granted_scopes,
+        })
+      );
+
+      let emailFetchPromise: Promise<{ ok: boolean; data?: RawEmailResponse[]; error?: any }>;
+      if (selectedAccountId === "all") {
+        const params = new URLSearchParams({
+          limit: String(EMAIL_PAGE_SIZE),
+          offset: String(emailOffset),
+        });
+        if (emailSearchQuery) params.set("q", emailSearchQuery);
+        emailFetchPromise = secureFetch<RawEmailResponse[]>(`/emails/unified?${params.toString()}`);
+      } else {
+        const params = new URLSearchParams({
+          account_id: selectedAccountId,
+          limit: String(EMAIL_PAGE_SIZE),
+          offset: String(emailOffset),
+        });
+        if (emailSearchQuery) params.set("q", emailSearchQuery);
+        emailFetchPromise = secureFetch<RawEmailResponse[]>(`/emails?${params.toString()}`);
+      }
+
+      const [emailsRes, tasksRes] = await Promise.all([
+        emailFetchPromise,
+        secureFetch<RawTaskResponse[]>("/tasks?limit=200"),
+      ]);
+      if (loadId !== latestLoadId.current) return;
+
+      setAccounts(loadedAccounts);
+
+      setTasks(
+        tasksRes.ok && Array.isArray(tasksRes.data)
+          ? tasksRes.data.map((task) => ({
+              id: task.id,
+              title: task.title,
+              description: task.description || undefined,
+              due_at: task.due_at || undefined,
+              due_date_evidence: task.due_date_evidence || undefined,
+              status: task.status,
+              confidence: task.confidence || undefined,
+            }))
+          : []
+      );
+
+      const retrievedEmails = emailsRes.ok && Array.isArray(emailsRes.data) ? emailsRes.data : [];
+      if (!emailsRes.ok) {
+        setMailLoadErrors(["local mailbox query"]);
+      }
+      setHasNextEmailPage(retrievedEmails.length === EMAIL_PAGE_SIZE);
+
+      if (retrievedEmails.length > 0) {
+        const mappedEmails: EmailItem[] = retrievedEmails.map((item) => {
+          const matchingAccount = loadedAccounts.find((a) => a.id === item.gmail_account_id);
+          let classification: AIClassificationMetadata;
+
+          if (item.ai_category && CATEGORY_DEFINITIONS[item.ai_category as CategoryKey]) {
+            const catDef = CATEGORY_DEFINITIONS[item.ai_category as CategoryKey];
+            const subcatKey = (item.ai_subcategory || "direct_correspondence") as SubcategoryKey;
+            const subcatLabel = catDef.subcategories[subcatKey] || item.ai_subcategory || "General";
+            classification = {
+              category: item.ai_category as CategoryKey,
+              category_label: catDef.label,
+              subcategory: subcatKey,
+              subcategory_label: subcatLabel,
+              intent: item.ai_intent || item.snippet || item.subject || "Incoming Message",
+              priority: (item.ai_priority as any) || "normal",
+              action_status: item.is_action_required
+                ? "action_required"
+                : item.needs_reply_soon
+                ? "reply_needed"
+                : "none",
+              is_urgent: Boolean(item.is_urgent),
+              needs_reply_soon: Boolean(item.needs_reply_soon),
+              is_action_required: Boolean(item.is_action_required),
+              is_spam_or_suspicious: false,
+              confidence: 0.95,
+            };
+          } else {
+            classification = classifyEmail({
+              subject: item.subject,
+              snippet: item.snippet,
+              from_address: item.from_address,
+              from_name: item.from_name,
+              provider_labels: item.provider_labels,
+            });
+          }
+
+          return {
+            id: item.id,
+            account_id: item.gmail_account_id,
+            account_email: matchingAccount?.email_address || "",
+            account_color: matchingAccount?.color || "#0B57D0",
+            thread_id: item.thread_id,
+            from_name: item.from_name || item.from_address || "Unknown",
+            from_address: item.from_address || "",
+            subject: item.subject || "(No Subject)",
+            snippet: item.snippet || "",
+            internal_date: item.internal_date || new Date().toISOString(),
+            is_unread: Boolean(item.is_unread),
+            is_starred: Boolean(item.is_starred),
+            provider_labels: item.provider_labels || [],
+            classification,
+            summary: item.ai_summary || undefined,
+          };
+        });
+
+        setEmails(mappedEmails);
+      } else {
+        setEmails([]);
+      }
+    } catch {
+      if (loadId === latestLoadId.current) {
+        setMailLoadErrors(["local mail service"]);
+      }
+    } finally {
+      if (loadId === latestLoadId.current) setIsLoading(false);
+    }
+  }, [emailOffset, emailSearchQuery, selectedAccountId]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  // Scoped Emails based on selectedAccountId
+  const scopedEmails = useMemo(() => {
+    if (selectedAccountId === "all") return emails;
+    return emails.filter((e) => e.account_id === selectedAccountId);
+  }, [emails, selectedAccountId]);
+
+  // Derived counts for sidebar and header
+  const unreadCount = useMemo(() => scopedEmails.filter((e) => e.is_unread).length, [scopedEmails]);
+  const urgentCount = useMemo(
+    () => scopedEmails.filter((e) => e.classification?.is_urgent).length,
+    [scopedEmails]
+  );
+  const replySoonCount = useMemo(
+    () => scopedEmails.filter((e) => e.classification?.needs_reply_soon).length,
+    [scopedEmails]
+  );
+  const actionReqCount = useMemo(
+    () => scopedEmails.filter((e) => e.classification?.is_action_required).length,
+    [scopedEmails]
+  );
+  const pendingTasksCount = useMemo(
+    () => tasks.filter((t) => t.status !== "completed" && t.status !== "dismissed").length,
+    [tasks]
+  );
+
+  // Filtered & Sorted emails
+  const filteredEmails = useMemo(() => {
+    let result = scopedEmails.filter((email) => {
+      const intel = email.classification;
+
+      // 1. Sidebar view filter
+      if (currentView === "stream:unread" && !email.is_unread) return false;
+      if (currentView === "stream:read" && email.is_unread) return false;
+      if (currentView === "action:urgent" && !intel?.is_urgent) return false;
+      if (currentView === "action:reply_soon" && !intel?.needs_reply_soon) return false;
+      if (currentView === "action:action_req" && !intel?.is_action_required) return false;
+      if (currentView === "action:spam" && !intel?.is_spam_or_suspicious) return false;
+
+      if (currentView.startsWith("cat:")) {
+        const targetCat = currentView.replace("cat:", "");
+        if (intel?.category !== targetCat) return false;
+      }
+
+      if (currentView.startsWith("subcat:")) {
+        const targetSubcat = currentView.replace("subcat:", "");
+        if (intel?.subcategory !== targetSubcat) return false;
+      }
+
+      // 2. Quick Filter Chip filter
+      if (activeQuickFilter === "urgent" && !intel?.is_urgent) return false;
+      if (activeQuickFilter === "reply_soon" && !intel?.needs_reply_soon) return false;
+      if (activeQuickFilter === "action_req" && !intel?.is_action_required) return false;
+      if (activeQuickFilter === "career" && intel?.category !== "career_and_professional") return false;
+      if (activeQuickFilter === "security" && intel?.category !== "security_and_system") return false;
+
+      return true;
+    });
+
+    // Sort order
+    result.sort((a, b) => {
+      if (sortBy === "oldest") {
+        return new Date(a.internal_date).getTime() - new Date(b.internal_date).getTime();
+      }
+      if (sortBy === "priority") {
+        const order: Record<string, number> = { critical: 4, high: 3, normal: 2, low: 1 };
+        const pA = order[a.classification?.priority || "normal"] || 2;
+        const pB = order[b.classification?.priority || "normal"] || 2;
+        return pB - pA;
+      }
+      if (sortBy === "sender") {
+        return a.from_name.localeCompare(b.from_name);
+      }
+      // default: newest first
+      return new Date(b.internal_date).getTime() - new Date(a.internal_date).getTime();
+    });
+
+    return result;
+  }, [scopedEmails, currentView, activeQuickFilter, sortBy]);
+
+  const handleManualSync = useCallback(async (silent = false) => {
+    if (isSyncing) return;
+    if (!silent) {
+      setIsSyncing(true);
+      setSyncNotice(null);
+    }
+    try {
+      const activeAccounts = accounts.filter((account) => account.status === "active");
+      const targets = selectedAccountId === "all"
+        ? activeAccounts
+        : activeAccounts.filter((account) => account.id === selectedAccountId);
+      if (targets.length === 0) {
+        if (!silent) {
+          setSyncNotice({ kind: "error", message: "No active Gmail account is selected for sync." });
+        }
+        return;
+      }
+
+      const outcomes: Array<{ address: string; ok: boolean; message?: string }> = [];
+      for (const account of targets) {
+        const result = await secureFetch<{
+          status: string;
+          safe_error_message?: string | null;
+        }>(
+          `/accounts/${encodeURIComponent(account.id)}/sync?idempotency_key=${encodeURIComponent(`sync_${account.id}_${Date.now()}`)}`,
+          { method: "POST" }
+        );
+        outcomes.push({
+          address: account.email_address,
+          ok: result.ok && result.data?.status === "completed",
+          message: result.data?.safe_error_message || result.error?.message,
+        });
+      }
+      await loadData(silent);
+      if (!silent) {
+        const failed = outcomes.filter((outcome) => !outcome.ok);
+        if (failed.length === 0) {
+          setSyncNotice({
+            kind: "success",
+            message: `Sync completed for ${outcomes.length} account${outcomes.length === 1 ? "" : "s"}.`,
+          });
+        } else {
+          setSyncNotice({
+            kind: "error",
+            message: failed
+              .map((outcome) =>
+                outcome.message
+                  ? `${outcome.address}: ${outcome.message}`
+                  : `${outcome.address}: Sync failed. Review account connection and retry.`,
+              )
+              .join(" "),
+          });
+        }
+      }
+    } catch {
+      if (!silent) {
+        setSyncNotice({ kind: "error", message: "Sync could not complete. Check the local API and try again." });
+      }
+    } finally {
+      if (!silent) setIsSyncing(false);
+    }
+  }, [accounts, isSyncing, loadData, selectedAccountId]);
+
+  // Automatic background synchronization
+  useEffect(() => {
+    if (accounts.length === 0) return;
+
+    // Quick initial sync upon load
+    const initialTimer = setTimeout(() => {
+      void handleManualSync(true);
+    }, 600);
+
+    // Auto-sync every 15 seconds so incoming emails appear automatically
+    const syncInterval = setInterval(() => {
+      void handleManualSync(true);
+    }, 15000);
+
+    // Sync immediately when user switches focus to the app
+    const onFocus = () => {
+      void handleManualSync(true);
+    };
+    window.addEventListener("focus", onFocus);
+
+    return () => {
+      clearTimeout(initialTimer);
+      clearInterval(syncInterval);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [accounts.length, handleManualSync]);
+
+  const handleSelectEmail = async (email: EmailItem) => {
+    setSelectedEmail(email);
+    if (!email.account_id) return;
+
+    const accountId = encodeURIComponent(email.account_id);
+    const emailId = encodeURIComponent(email.id);
+    const result = await secureFetch<RawEmailDetailResponse>(
+      `/emails/${emailId}?account_id=${accountId}`
+    );
+    if (result.ok && result.data) {
+      setSelectedEmail((current) =>
+        current?.id === email.id
+          ? {
+              ...current,
+              body_text: result.data?.body_text,
+              body_html_sanitized: result.data?.body_html_sanitized,
+              recipients: result.data?.recipients || [],
+              attachments: result.data?.attachments || [],
+              summary: result.data?.ai_summary || current?.summary,
+              suggested_replies: result.data?.suggested_replies || current?.suggested_replies,
+            }
+          : current
+      );
+    }
+  };
+
+  const handleToggleStar = async (email: EmailItem) => {
+    const nextStarred = !email.is_starred;
+    setEmails((prev) =>
+      prev.map((e) => (e.id === email.id ? { ...e, is_starred: nextStarred } : e))
+    );
+    if (selectedEmail?.id === email.id) {
+      setSelectedEmail((prev) => (prev ? { ...prev, is_starred: nextStarred } : null));
+    }
+
+    try {
+      await secureFetch(
+        `/emails/${encodeURIComponent(email.id)}/toggle-star?account_id=${encodeURIComponent(email.account_id)}`,
+        { method: "PATCH" }
+      );
+    } catch {
+      // Revert if failed
+      setEmails((prev) =>
+        prev.map((e) => (e.id === email.id ? { ...e, is_starred: !nextStarred } : e))
+      );
+    }
+  };
+
+  const handleToggleRead = async (email: EmailItem) => {
+    const nextUnread = !email.is_unread;
+    setEmails((prev) =>
+      prev.map((e) => (e.id === email.id ? { ...e, is_unread: nextUnread } : e))
+    );
+    if (selectedEmail?.id === email.id) {
+      setSelectedEmail((prev) => (prev ? { ...prev, is_unread: nextUnread } : null));
+    }
+
+    try {
+      await secureFetch(
+        `/emails/${encodeURIComponent(email.id)}/toggle-read?account_id=${encodeURIComponent(email.account_id)}`,
+        { method: "PATCH" }
+      );
+    } catch {
+      setEmails((prev) =>
+        prev.map((e) => (e.id === email.id ? { ...e, is_unread: !nextUnread } : e))
+      );
+    }
+  };
+
+  const handleArchive = async (email: EmailItem) => {
+    // Remove INBOX label optimistically
+    setEmails((prev) =>
+      prev.map((e) =>
+        e.id === email.id
+          ? { ...e, provider_labels: e.provider_labels.filter((l) => l !== "INBOX") }
+          : e
+      )
+    );
+    if (selectedEmail?.id === email.id) {
+      setSelectedEmail(null);
+    }
+    setSyncNotice({ kind: "success", message: "Conversation archived." });
+
+    try {
+      await secureFetch(
+        `/emails/${encodeURIComponent(email.id)}/archive?account_id=${encodeURIComponent(email.account_id)}`,
+        { method: "POST" }
+      );
+    } catch {
+      setSyncNotice({ kind: "error", message: "Failed to archive conversation." });
+      void loadData(true);
+    }
+  };
+
+  const handleTrash = async (email: EmailItem) => {
+    setEmails((prev) => prev.filter((e) => e.id !== email.id));
+    if (selectedEmail?.id === email.id) {
+      setSelectedEmail(null);
+    }
+    setSyncNotice({ kind: "success", message: "Conversation moved to Trash." });
+
+    try {
+      await secureFetch(
+        `/emails/${encodeURIComponent(email.id)}/trash?account_id=${encodeURIComponent(email.account_id)}`,
+        { method: "POST" }
+      );
+    } catch {
+      setSyncNotice({ kind: "error", message: "Failed to move conversation to Trash." });
+      void loadData(true);
+    }
+  };
+
+  const handleReplyWithDraft = (email: EmailItem, draftText: string) => {
+    setComposeState({
+      isOpen: true,
+      initialTo: email.from_address,
+      initialSubject: email.subject.startsWith("Re:") ? email.subject : `Re: ${email.subject}`,
+      initialBody: draftText
+        ? `${draftText}\n\n---\nOn ${new Date(email.internal_date).toLocaleString()}, ${email.from_name} <${email.from_address}> wrote:\n> ${email.snippet || email.body_text || ""}`
+        : "",
+      contextEmailId: email.id,
+      accountId: email.account_id,
+    });
+  };
+
+  const handleOpenCompose = () => {
+    setComposeState({
+      isOpen: true,
+      initialTo: "",
+      initialSubject: "",
+      initialBody: "",
+      accountId: selectedAccountId === "all" ? undefined : selectedAccountId,
+    });
+  };
+
+  const handleOpenAssistantSource = async (source: { account_id: string; email_id: string }) => {
+    const accountId = encodeURIComponent(source.account_id);
+    const emailId = encodeURIComponent(source.email_id);
+    const result = await secureFetch<RawEmailDetailResponse>(
+      `/emails/${emailId}?account_id=${accountId}`
+    );
+    if (!result.ok || !result.data) {
+      setSyncNotice({ kind: "error", message: "The source email could not be opened. Refresh imported mail and retry." });
+      return;
+    }
+
+    const email = result.data;
+    const account = accounts.find((candidate) => candidate.id === email.gmail_account_id);
+    setSelectedAccountId(email.gmail_account_id);
+    setEmailOffset(0);
+    setSelectedEmail({
+      id: email.id,
+      account_id: email.gmail_account_id,
+      account_email: account?.email_address || "",
+      account_color: account?.color || "#0B57D0",
+      thread_id: email.thread_id,
+      from_name: email.from_name || email.from_address || "Unknown",
+      from_address: email.from_address,
+      subject: email.subject || "(No Subject)",
+      snippet: email.snippet || "",
+      internal_date: email.internal_date,
+      is_unread: email.is_unread,
+      is_starred: email.is_starred,
+      provider_labels: email.provider_labels || [],
+      body_text: email.body_text,
+      body_html_sanitized: email.body_html_sanitized,
+      recipients: email.recipients || [],
+      attachments: email.attachments || [],
+      classification: classifyEmail({
+        subject: email.subject,
+        snippet: email.snippet,
+        from_address: email.from_address,
+        from_name: email.from_name,
+        provider_labels: email.provider_labels,
+      }),
+    });
+    setIsAssistantOpen(false);
+  };
+
+  const handleExtractTasksFromEmail = async (email: EmailItem) => {
+    if (!email.account_id || !email.id) return;
+    try {
+      const res = await secureFetch<RawTaskResponse[]>(
+        `/tasks/extract/${encodeURIComponent(email.id)}?account_id=${encodeURIComponent(email.account_id)}`,
+        { method: "POST" }
+      );
+      if (res.ok && Array.isArray(res.data) && res.data.length > 0) {
+        const tasksRes = await secureFetch<RawTaskResponse[]>("/tasks?limit=200");
+        if (tasksRes.ok && Array.isArray(tasksRes.data)) {
+          setTasks(
+            tasksRes.data.map((task) => ({
+              id: task.id,
+              title: task.title,
+              description: task.description || undefined,
+              due_at: task.due_at || undefined,
+              due_date_evidence: task.due_date_evidence || undefined,
+              status: task.status as ActionItemUI["status"],
+              confidence: task.confidence || undefined,
+            }))
+          );
+        }
+        setIsTasksOpen(true);
+        setSyncNotice({
+          kind: "success",
+          message: `Identified and registered ${res.data.length} action item(s) from this email.`,
+        });
+      } else {
+        setIsAssistantOpen(true);
+      }
+    } catch {
+      setIsAssistantOpen(true);
+    }
+  };
+
+  const updateTaskStatus = async (
+    taskId: string,
+    status: ActionItemUI["status"]
+  ) => {
+    const result = await secureFetch<RawTaskResponse>(`/tasks/${encodeURIComponent(taskId)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ status }),
+    });
+    if (result.ok && result.data) {
+      setTasks((current) => current.map((task) =>
+        task.id === taskId ? { ...task, status: result.data!.status } : task
+      ));
+    }
+  };
+
+  return (
+    <div className="flex flex-col h-screen w-screen overflow-hidden bg-[#F8FAFD] dark:bg-[#07090E] text-[#1F1F1F] dark:text-slate-100 font-sans transition-colors duration-200">
+      {/* Startup Intro Sequence (Runs once per session) */}
+      {isIntroActive && (
+        <AuraIntroScreen
+          onComplete={() => {
+            sessionStorage.setItem("zeny_intro_seen", "true");
+            setIsIntroActive(false);
+          }}
+        />
+      )}
+
+      {/* Full-Screen Settings View */}
+      {isBrainConsoleOpen ? (
+        <BrainConsoleView
+          onBackToMail={() => {
+            setIsBrainConsoleOpen(false);
+            loadData();
+          }}
+          onRefreshData={loadData}
+          onManualSync={handleManualSync}
+          onManualImport={() => setIsTasksOpen(true)}
+          isSyncing={isSyncing}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+        />
+      ) : (
+        <>
+          {/* Top Header */}
+          <Header
+            searchQuery={searchQuery}
+            onSearchChange={setSearchQuery}
+            activeFilter={activeQuickFilter}
+            onSelectFilter={setActiveQuickFilter}
+            onToggleSidebar={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
+            onOpenSettings={() => setIsBrainConsoleOpen(true)}
+            onToggleTasks={() => setIsTasksOpen(!isTasksOpen)}
+            onOpenAssistant={() => setIsAssistantOpen(true)}
+            onManualSync={handleManualSync}
+            isSyncing={isSyncing}
+            pendingTasksCount={pendingTasksCount}
+            theme={theme}
+            onToggleTheme={toggleTheme}
+          />
+
+          {syncNotice && (
+            <div
+              className={`mx-3 mt-1 rounded-xl px-4 py-2 text-sm shadow-2xs ${
+                syncNotice.kind === "error"
+                  ? "border border-red-200 dark:border-red-900/80 bg-red-50 dark:bg-red-950/70 text-red-800 dark:text-red-300"
+                  : "border border-green-200 dark:border-green-900/80 bg-green-50 dark:bg-green-950/70 text-green-800 dark:text-green-300"
+              }`}
+              role={syncNotice.kind === "error" ? "alert" : "status"}
+            >
+              {syncNotice.message}
+            </div>
+          )}
+          {mailLoadErrors.length > 0 && (
+            <div
+              className="mx-3 mt-1 flex items-center justify-between gap-3 rounded-xl border border-amber-200 dark:border-amber-900/80 bg-amber-50 dark:bg-amber-950/70 px-4 py-2 text-sm text-amber-900 dark:text-amber-300 shadow-2xs"
+              role="alert"
+            >
+              <span>
+                Mail could not be loaded for {mailLoadErrors.join(", ")}. Results from other accounts may be partial.
+              </span>
+              <button
+                type="button"
+                onClick={() => void loadData()}
+                className="shrink-0 rounded-lg px-2 py-1 font-semibold hover:bg-amber-100 dark:hover:bg-amber-900/50"
+              >
+                Retry load
+              </button>
+            </div>
+          )}
+
+          {/* Main Body */}
+          <div className="flex flex-1 overflow-hidden relative">
+            {/* Left Hierarchical Navigation Sidebar */}
+            <Sidebar
+              currentView={currentView}
+              onSelectView={(view) => {
+                setCurrentView(view);
+                setSelectedEmail(null);
+              }}
+              accounts={accounts}
+              selectedAccountId={selectedAccountId}
+              onSelectAccount={(accId) => {
+                setSelectedAccountId(accId);
+                setEmailOffset(0);
+                setSelectedEmail(null);
+              }}
+              onOpenSettings={() => setIsBrainConsoleOpen(true)}
+              onOpenCompose={handleOpenCompose}
+              unreadCount={unreadCount}
+              urgentCount={urgentCount}
+              replySoonCount={replySoonCount}
+              actionReqCount={actionReqCount}
+              isCollapsed={isSidebarCollapsed}
+            />
+
+            {/* Center Canvas (Email Stream Table OR Reading Pane) */}
+            <div className="flex-1 flex flex-col h-full bg-white dark:bg-[#0F1422] rounded-2xl m-2 ml-0 shadow-2xs border border-[#E0E2EC] dark:border-slate-800 overflow-hidden transition-colors duration-200">
+              {selectedEmail ? (
+                /* Full Reading Pane View with Back Button */
+                <div className="flex-1 flex flex-col h-full overflow-hidden">
+                  <div className="h-12 px-4 border-b border-[#E0E2EC] dark:border-slate-800 flex items-center gap-3 bg-white dark:bg-[#0F1422] shrink-0">
+                    <button
+                      onClick={() => setSelectedEmail(null)}
+                      className="p-2 rounded-xl hover:bg-black/5 dark:hover:bg-white/10 text-[#444746] dark:text-slate-300 transition-colors"
+                      title="Back to inbox"
+                    >
+                      <ArrowLeft className="w-5 h-5" />
+                    </button>
+                    <span className="text-sm font-bold text-[#1F1F1F] dark:text-white truncate">
+                      {selectedEmail.subject}
+                    </span>
+                  </div>
+                  <div className="flex-1 overflow-y-auto">
+                    <ReadingPane
+                      email={selectedEmail}
+                      onAskAssistantAboutEmail={handleExtractTasksFromEmail}
+                      onToggleStar={handleToggleStar}
+                      onToggleRead={handleToggleRead}
+                      onArchive={handleArchive}
+                      onTrash={handleTrash}
+                      onReplyWithDraft={handleReplyWithDraft}
+                    />
+                  </div>
+                </div>
+              ) : (
+                /* Standard Email Stream View */
+                <div className="flex-1 flex flex-col h-full overflow-hidden">
+                  {/* Top Action & Sorting Toolbar */}
+                  <Toolbar
+                    totalCount={filteredEmails.length}
+                    onRefresh={handleManualSync}
+                    isRefreshing={isSyncing}
+                    sortBy={sortBy}
+                    onSortChange={setSortBy}
+                    pageNumber={Math.floor(emailOffset / EMAIL_PAGE_SIZE) + 1}
+                    hasPreviousPage={emailOffset > 0}
+                    hasNextPage={hasNextEmailPage}
+                    onPreviousPage={() => setEmailOffset((offset) => Math.max(0, offset - EMAIL_PAGE_SIZE))}
+                    onNextPage={() => setEmailOffset((offset) => offset + EMAIL_PAGE_SIZE)}
+                  />
+
+                  {/* Hierarchical Email List Table */}
+                  <EmailRowList
+                    emails={filteredEmails}
+                    selectedEmailId={null}
+                    onSelectEmail={handleSelectEmail}
+                    hasAccount={accounts.length > 0}
+                    onOpenConnectAccount={() => setIsBrainConsoleOpen(true)}
+                    onRefresh={handleManualSync}
+                    isLoading={isLoading}
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* ⚡ Action Items & Follow-up Tasks Drawer */}
+            <TasksDrawer
+              isOpen={isTasksOpen}
+              onClose={() => setIsTasksOpen(false)}
+              tasks={tasks}
+              onAcceptTask={(id) => void updateTaskStatus(id, "accepted")}
+              onDismissTask={(id) => void updateTaskStatus(id, "dismissed")}
+              onCompleteTask={(id) => void updateTaskStatus(id, "completed")}
+            />
+            <AssistantDrawer
+              isOpen={isAssistantOpen}
+              onClose={() => setIsAssistantOpen(false)}
+              selectedEmail={selectedEmail}
+              accountIds={accounts.filter((account) => account.status === "active").map((account) => account.id)}
+              privacyMode={assistantPrivacyMode}
+              onPrivacyModeChange={setAssistantPrivacyMode}
+              onOpenSource={handleOpenAssistantSource}
+            />
+
+            {/* Outbound Email Compose & AI Reply Modal */}
+            <ComposeModal
+              isOpen={composeState.isOpen}
+              onClose={() => setComposeState({ isOpen: false })}
+              accounts={accounts}
+              defaultAccountId={composeState.accountId}
+              initialTo={composeState.initialTo}
+              initialSubject={composeState.initialSubject}
+              initialBody={composeState.initialBody}
+              contextEmailId={composeState.contextEmailId}
+              onSendSuccess={() => {
+                setSyncNotice({
+                  kind: "success",
+                  message: "Email transmitted successfully via Gmail API.",
+                });
+                void loadData(true);
+              }}
+            />
+          </div>
+        </>
+      )}
+    </div>
+  );
+};

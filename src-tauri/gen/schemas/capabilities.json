@@ -1,0 +1,1 @@
+{"default":{"identifier":"default","description":"Main application window and restricted local sidecar access.","local":true,"windows":["main"],"permissions":["core:default",{"identifier":"shell:allow-execute","allow":[{"args":["--tauri-sidecar"],"name":"binaries/aura_backend","sidecar":true}]}]}}

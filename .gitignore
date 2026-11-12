@@ -1,0 +1,42 @@
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+client_secret*.json
+secrets/
+*.pem
+*.pfx
+*.p12
+.aura_desktop_profile/
+
+# Runtime data, databases, logs, and backups
+data/
+*.db
+*.sqlite
+*.sqlite3
+*.log
+backups/
+
+# Python artifacts
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# JavaScript, Rust, and generated application artifacts
+node_modules/
+apps/desktop/dist/
+src-tauri/target/
+src-tauri/binaries/*.exe
+build/
+dist/
+*.spec.bak
+
+# Editor and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

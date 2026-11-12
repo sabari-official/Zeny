@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AssistantQuery",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["message", "context"],
+  "properties": {
+    "message": { "type": "string", "minLength": 1, "maxLength": 12000 },
+    "context": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "account_ids"],
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": ["selected_email", "search_imported_emails"]
+        },
+        "account_ids": { "type": "array", "items": { "type": "string", "format": "uuid" }, "maxItems": 20 },
+        "email_ids": { "type": "array", "items": { "type": "string", "format": "uuid" }, "maxItems": 100 }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "mode": { "const": "selected_email" } } },
+          "then": { "required": ["email_ids"], "properties": { "email_ids": { "minItems": 1, "maxItems": 1 } } }
+        },
+        {
+          "if": { "properties": { "mode": { "const": "search_imported_emails" } } },
+          "then": { "properties": { "email_ids": { "maxItems": 0 } } }
+        }
+      ]
+    },
+    "privacy_mode": { "type": "string", "enum": ["local_only", "cloud_allowed"] }
+  }
+}
