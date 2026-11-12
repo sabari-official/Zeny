@@ -13,7 +13,8 @@ use std::{
     io::{Error as IoError, ErrorKind, Write},
     net::TcpListener,
     path::Path,
-    sync::Mutex,
+    sync::atomic::{AtomicBool, Ordering},
+    sync::{Arc, Mutex, RwLock},
     time::Duration,
 };
 use tauri::{Manager, RunEvent, State};
@@ -38,11 +39,18 @@ const API_PREFIXES: &[&str] = &[
     "/api/v1/threads",
 ];
 
-struct AppState {
-    client: Client,
+#[derive(Clone)]
+struct SidecarConnection {
     base_url: String,
     session_secret: String,
+}
+
+struct AppState {
+    app_handle: tauri::AppHandle,
+    client: Client,
+    connection: RwLock<SidecarConnection>,
     sidecar: Mutex<Option<CommandChild>>,
+    is_shutting_down: Arc<AtomicBool>,
 }
 
 #[derive(Serialize)]
@@ -103,7 +111,10 @@ fn available_loopback_port() -> Result<u16, IoError> {
     Ok(listener.local_addr()?.port())
 }
 
-async fn start_sidecar<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Result<AppState, IoError> {
+async fn spawn_and_verify_sidecar(
+    app: &tauri::AppHandle,
+    client: &Client,
+) -> Result<(CommandChild, SidecarConnection, tauri::async_runtime::Receiver<CommandEvent>), IoError> {
     let port = available_loopback_port()?;
     let secret = random_session_secret()?;
     let app_data = app
@@ -168,7 +179,7 @@ async fn start_sidecar<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Result<A
         command = command.current_dir(app_data);
     }
 
-    let (mut events, mut child) = command
+    let (events, mut child) = command
         .spawn()
         .map_err(|err| io_error(format!("Could not start the backend sidecar: {err}")))?;
 
@@ -186,31 +197,7 @@ async fn start_sidecar<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Result<A
         ))
     })?;
 
-    tauri::async_runtime::spawn(async move {
-        while let Some(event) = events.recv().await {
-            match event {
-                CommandEvent::Terminated(payload) => {
-                    eprintln!("backend sidecar exited with code {:?}", payload.code);
-                    break;
-                }
-                CommandEvent::Stdout(line) => {
-                    println!("[sidecar] {}", String::from_utf8_lossy(&line));
-                }
-                CommandEvent::Stderr(line) => {
-                    eprintln!("[sidecar err] {}", String::from_utf8_lossy(&line));
-                }
-                _ => {}
-            }
-        }
-    });
-
     let base_url = format!("http://127.0.0.1:{port}");
-    let client = Client::builder()
-        .connect_timeout(Duration::from_secs(2))
-        .timeout(Duration::from_secs(300))
-        .build()
-        .map_err(|err| io_error(format!("Could not initialize the local API client: {err}")))?;
-
     let mut ready = false;
     for _ in 0..60 {
         let mut nonce_bytes = [0_u8; 32];
@@ -246,15 +233,118 @@ async fn start_sidecar<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Result<A
     if !ready {
         let _ = child.kill();
         return Err(io_error(
-            "The local backend did not become ready. Check PostgreSQL and app settings.",
+            "The local backend did not become ready. Check SQLite and app settings.",
         ));
     }
 
+    Ok((
+        child,
+        SidecarConnection {
+            base_url,
+            session_secret: secret,
+        },
+        events,
+    ))
+}
+
+fn attach_watchdog(
+    app: tauri::AppHandle,
+    mut events: tauri::async_runtime::Receiver<CommandEvent>,
+    is_shutting_down: Arc<AtomicBool>,
+) {
+    tauri::async_runtime::spawn(async move {
+        while let Some(event) = events.recv().await {
+            match event {
+                CommandEvent::Terminated(payload) => {
+                    eprintln!("backend sidecar exited with code {:?}", payload.code);
+                    if !is_shutting_down.load(Ordering::SeqCst) {
+                        eprintln!("[watchdog] Backend sidecar terminated unexpectedly. Initiating supervisor restart...");
+                        restart_sidecar_supervisor(app.clone(), Arc::clone(&is_shutting_down)).await;
+                    }
+                    break;
+                }
+                CommandEvent::Stdout(line) => {
+                    println!("[sidecar] {}", String::from_utf8_lossy(&line));
+                }
+                CommandEvent::Stderr(line) => {
+                    eprintln!("[sidecar err] {}", String::from_utf8_lossy(&line));
+                }
+                _ => {}
+            }
+        }
+    });
+}
+
+async fn restart_sidecar_supervisor(
+    app: tauri::AppHandle,
+    is_shutting_down: Arc<AtomicBool>,
+) {
+    if is_shutting_down.load(Ordering::SeqCst) {
+        return;
+    }
+
+    let (client, app_for_reattach) = {
+        let state = match app.try_state::<AppState>() {
+            Some(s) => s,
+            None => return,
+        };
+
+        // Terminate any stale process reference if still held
+        if let Ok(mut child_lock) = state.sidecar.lock() {
+            if let Some(child) = child_lock.take() {
+                let _ = child.kill();
+            }
+        }
+        (state.client.clone(), state.app_handle.clone())
+    };
+
+    // Attempt respawning with exponential backoff up to 5 attempts
+    for attempt in 1..=5 {
+        if is_shutting_down.load(Ordering::SeqCst) {
+            return;
+        }
+        eprintln!("[watchdog] Supervisor restart attempt {} of 5...", attempt);
+        match spawn_and_verify_sidecar(&app, &client).await {
+            Ok((new_child, new_conn, new_events)) => {
+                if let Some(state) = app.try_state::<AppState>() {
+                    if let Ok(mut conn_lock) = state.connection.write() {
+                        *conn_lock = new_conn.clone();
+                    }
+                    if let Ok(mut child_lock) = state.sidecar.lock() {
+                        *child_lock = Some(new_child);
+                    }
+                }
+                eprintln!("[watchdog] Supervisor successfully restored sidecar at {}", new_conn.base_url);
+                attach_watchdog(app_for_reattach, new_events, is_shutting_down);
+                return;
+            }
+            Err(err) => {
+                eprintln!("[watchdog] Supervisor restart attempt {} failed: {}", attempt, err);
+                tokio_sleep(Duration::from_millis(1000 * attempt)).await;
+            }
+        }
+    }
+    eprintln!("[watchdog] Supervisor could not restore sidecar after 5 attempts.");
+}
+
+async fn start_sidecar(app: &tauri::AppHandle) -> Result<AppState, IoError> {
+    let client = Client::builder()
+        .connect_timeout(Duration::from_secs(2))
+        .timeout(Duration::from_secs(300))
+        .build()
+        .map_err(|err| io_error(format!("Could not initialize the local API client: {err}")))?;
+
+    let is_shutting_down = Arc::new(AtomicBool::new(false));
+    let (child, conn, events) = spawn_and_verify_sidecar(app, &client).await?;
+
+    attach_watchdog(app.clone(), events, Arc::clone(&is_shutting_down));
+
     Ok(AppState {
+        app_handle: app.clone(),
         client,
-        base_url,
-        session_secret: secret,
+        connection: RwLock::new(conn),
         sidecar: Mutex::new(Some(child)),
+        is_shutting_down,
     })
 }
 
@@ -317,10 +407,18 @@ async fn api_request(
         return Err("Unsupported API method.".to_owned());
     }
 
+    let (base_url, session_secret) = {
+        let conn = state
+            .connection
+            .read()
+            .map_err(|_| "Sidecar lock poisoned.".to_owned())?;
+        (conn.base_url.clone(), conn.session_secret.clone())
+    };
+
     let mut request = state
         .client
-        .request(method, format!("{}{}", state.base_url, endpoint))
-        .header("X-Session-Token", &state.session_secret)
+        .request(method, format!("{}{}", base_url, endpoint))
+        .header("X-Session-Token", &session_secret)
         .header("Accept", "application/json");
     if let Some(body) = body {
         let bytes = serialize_request_body(&body)?;
@@ -460,6 +558,7 @@ fn main() {
         .run(|app, event| {
             if matches!(event, RunEvent::Exit) {
                 if let Some(state) = app.try_state::<AppState>() {
+                    state.is_shutting_down.store(true, Ordering::SeqCst);
                     if let Ok(mut child) = state.sidecar.lock() {
                         if let Some(child) = child.take() {
                             let _ = child.kill();

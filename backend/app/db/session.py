@@ -57,12 +57,82 @@ async_session_maker = async_sessionmaker(
 
 
 async def init_db() -> None:
-    """Ensures database tables are created on startup."""
+    """Ensures database tables, FTS5 virtual tables, and triggers are created on startup."""
     from backend.app.models.base import Base
     import backend.app.models  # noqa: F401 - loads all models
+    from sqlalchemy import text
 
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+
+        # Initialize SQLite FTS5 Full-Text Search and auto-sync triggers
+        if "sqlite" in settings.database_url:
+            await conn.execute(
+                text(
+                    """
+                    CREATE VIRTUAL TABLE IF NOT EXISTS emails_fts USING fts5(
+                        email_id UNINDEXED,
+                        subject,
+                        body_text,
+                        from_name,
+                        from_address,
+                        snippet,
+                        tokenize='porter unicode61'
+                    );
+                    """
+                )
+            )
+
+            # Trigger on Insert
+            await conn.execute(
+                text(
+                    """
+                    CREATE TRIGGER IF NOT EXISTS emails_ai AFTER INSERT ON emails
+                    BEGIN
+                        INSERT INTO emails_fts(email_id, subject, body_text, from_name, from_address, snippet)
+                        VALUES (new.id, new.subject, new.body_text, new.from_name, new.from_address, new.snippet);
+                    END;
+                    """
+                )
+            )
+
+            # Trigger on Delete
+            await conn.execute(
+                text(
+                    """
+                    CREATE TRIGGER IF NOT EXISTS emails_ad AFTER DELETE ON emails
+                    BEGIN
+                        DELETE FROM emails_fts WHERE email_id = old.id;
+                    END;
+                    """
+                )
+            )
+
+            # Trigger on Update
+            await conn.execute(
+                text(
+                    """
+                    CREATE TRIGGER IF NOT EXISTS emails_au AFTER UPDATE ON emails
+                    BEGIN
+                        DELETE FROM emails_fts WHERE email_id = old.id;
+                        INSERT INTO emails_fts(email_id, subject, body_text, from_name, from_address, snippet)
+                        VALUES (new.id, new.subject, new.body_text, new.from_name, new.from_address, new.snippet);
+                    END;
+                    """
+                )
+            )
+
+            # Backfill existing unindexed emails into FTS5
+            await conn.execute(
+                text(
+                    """
+                    INSERT INTO emails_fts(email_id, subject, body_text, from_name, from_address, snippet)
+                    SELECT id, subject, body_text, from_name, from_address, snippet
+                    FROM emails
+                    WHERE id NOT IN (SELECT email_id FROM emails_fts);
+                    """
+                )
+            )
 
 
 async def get_db() -> AsyncGenerator[AsyncSession, None]:

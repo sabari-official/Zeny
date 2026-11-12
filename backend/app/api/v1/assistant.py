@@ -23,11 +23,18 @@ class AssistantQueryContext(BaseModel):
     email_ids: list[uuid.UUID] = Field(default_factory=list, max_length=100)
 
 
+class AssistantChatMessage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    role: Literal["user", "assistant"]
+    content: str
+
+
 class AssistantQueryRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     message: str = Field(..., min_length=1, max_length=12000)
     context: AssistantQueryContext
+    history: list[AssistantChatMessage] = Field(default_factory=list)
     privacy_mode: Literal["local_only", "cloud_allowed"] = "local_only"
 
 
@@ -99,6 +106,7 @@ async def query_assistant(
         account_ids=account_ids,
         email_ids=payload.context.email_ids,
         thread_ids=None,
+        history=[{"role": h.role, "content": h.content} for h in payload.history],
         model=model_to_use,
     )
 

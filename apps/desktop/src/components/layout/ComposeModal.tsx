@@ -402,3 +402,4 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
     </div>
   );
 };
+

@@ -14,6 +14,7 @@ import {
   Mail,
   MailOpen,
   Send,
+  Download,
 } from "lucide-react";
 import { EmailItem } from "../../types";
 import { SafeHtmlViewer } from "../ui/SafeHtmlViewer";
@@ -293,16 +294,29 @@ export const ReadingPane: React.FC<ReadingPaneProps> = ({
               {email.attachments.map((attachment) => (
                 <li
                   key={attachment.id}
-                  className="max-w-full rounded-xl border border-[#E0E2EC] dark:border-slate-700 bg-[#F8FAFD] dark:bg-slate-800/80 px-3 py-2 text-xs"
+                  className="max-w-full rounded-xl border border-[#E0E2EC] dark:border-slate-700 bg-[#F8FAFD] dark:bg-slate-800/80 px-3 py-2 text-xs flex items-center justify-between gap-4"
                 >
-                  <div className="truncate font-semibold text-[#1F1F1F] dark:text-slate-100">{attachment.filename || "Unnamed attachment"}</div>
-                  <div className="text-[10px] text-[#747775] dark:text-slate-400">
-                    {attachment.mime_type || "Unknown type"} · {Math.max(0, attachment.size_bytes).toLocaleString()} bytes
+                  <div>
+                    <div className="truncate font-semibold text-[#1F1F1F] dark:text-slate-100">{attachment.filename || "Unnamed attachment"}</div>
+                    <div className="text-[10px] text-[#747775] dark:text-slate-400">
+                      {attachment.mime_type || "Unknown type"} · {Math.max(0, attachment.size_bytes).toLocaleString()} bytes
+                    </div>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const url = `/api/v1/emails/${encodeURIComponent(email.id)}/attachments/${encodeURIComponent(attachment.id)}/download?account_id=${encodeURIComponent(email.account_id)}`;
+                      window.open(url, "_blank");
+                    }}
+                    className="flex items-center gap-1 px-2 py-1 rounded-lg bg-white dark:bg-slate-700 hover:bg-[#E8F0FE] dark:hover:bg-blue-950 text-[#0B57D0] dark:text-blue-300 font-semibold text-[11px] border border-[#E0E2EC] dark:border-slate-600 transition-colors shadow-2xs"
+                    title={`Download ${attachment.filename}`}
+                  >
+                    <Download className="w-3 h-3" />
+                    <span>Download</span>
+                  </button>
                 </li>
               ))}
             </ul>
-            <p className="mt-2 text-[10px] text-[#747775] dark:text-slate-400">Attachment content is not downloaded or opened by this app.</p>
           </section>
         )}
       </div>

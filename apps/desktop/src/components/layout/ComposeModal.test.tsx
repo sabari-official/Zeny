@@ -85,3 +85,4 @@ describe("ComposeModal", () => {
     expect(screen.getByText("Please specify at least one recipient in the 'To' field.")).toBeTruthy();
   });
 });
+

@@ -145,10 +145,11 @@ export const Header: React.FC<HeaderProps> = ({
 
           <input
             ref={searchInputRef}
+            id="global-search-input"
             type="text"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Search messages, topics, senders..."
+            placeholder="Search messages, topics, senders... (/ to search)"
             className="w-full bg-transparent border-none outline-none text-xs text-[#1F1F1F] dark:text-slate-100 placeholder-[#747775] dark:placeholder-slate-400"
             aria-label="Search unified mail"
           />

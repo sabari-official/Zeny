@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.config import settings
 from backend.app.core.errors import AppError, NotFoundError, PolicyViolationError
+from backend.app.core.keyring_vault import KeyringVault
 from backend.app.models.account import (
     AppUser,
     GmailAccount,
@@ -39,7 +40,11 @@ from backend.app.services.sync.ingestion import ingest_email_record
 
 logger = get_logger("services.gmail_sync")
 
-GMAIL_SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]
+GMAIL_SCOPES = [
+    "https://www.googleapis.com/auth/gmail.readonly",
+    "https://www.googleapis.com/auth/gmail.modify",
+    "https://www.googleapis.com/auth/gmail.send",
+]
 
 
 def _normalize_token_expiry(expiry: datetime | None) -> datetime | None:
@@ -182,6 +187,9 @@ async def authorize_account_flow(
     enc_refresh = encrypt_secret(creds.refresh_token or "")
     enc_access = encrypt_secret(creds.token or "")
 
+    if creds.refresh_token:
+        KeyringVault.store_token(account.id, creds.refresh_token)
+
     if not cred:
         cred = OAuthCredential(
             gmail_account_id=account.id,
@@ -244,7 +252,7 @@ async def fetch_and_ingest_messages(
         )
 
     client_id, client_secret = _load_client_credentials()
-    refresh_token = decrypt_secret(cred.encrypted_refresh_token)
+    refresh_token = KeyringVault.retrieve_token(account_id, fallback_encrypted=cred.encrypted_refresh_token, decrypt_func=decrypt_secret)
     access_token = (
         decrypt_secret(cred.encrypted_access_token) if cred.encrypted_access_token else None
     )
@@ -403,6 +411,7 @@ async def fetch_and_ingest_messages(
     cred.access_token_expires_at = _normalize_token_expiry(expiry)
     if updated_refresh_token and updated_refresh_token != refresh_token:
         cred.encrypted_refresh_token = encrypt_secret(updated_refresh_token)
+        KeyringVault.store_token(account_id, updated_refresh_token)
     await db.commit()
 
     # Ingest messages into PostgreSQL
@@ -497,3 +506,37 @@ async def fetch_and_ingest_messages(
         has_more=bool(next_page_token),
     )
     return ingested_count
+
+
+async def full_historical_sync(
+    db: AsyncSession,
+    account_id: uuid.UUID,
+    max_pages: int = 10,
+    page_size: int = 100,
+    job_id: uuid.UUID | None = None,
+) -> int:
+    """Performs multi-page historical batch ingestion with next_page_token tracking."""
+    total_ingested = 0
+    current_page_token: str | None = None
+
+    for _ in range(max_pages):
+        ingested = await fetch_and_ingest_messages(
+            db=db,
+            account_id=account_id,
+            max_results=page_size,
+            page_token=current_page_token,
+            job_id=job_id,
+        )
+        total_ingested += ingested
+        if ingested == 0:
+            break
+
+        if job_id:
+            job = await db.get(ProcessingJob, job_id)
+            current_page_token = (job.scope_json or {}).get("next_page_token") if job else None
+            if not current_page_token:
+                break
+        else:
+            break
+
+    return total_ingested

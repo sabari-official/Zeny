@@ -45,7 +45,7 @@ describe("ReadingPane", () => {
     expect(screen.getByText("Recipient <recipient@example.com>")).toBeTruthy();
     expect(screen.getByText("report.pdf")).toBeTruthy();
     expect(screen.getByText(/application\/pdf/).textContent).toContain("1,024 bytes");
-    expect(screen.getByText("Attachment content is not downloaded or opened by this app.")).toBeTruthy();
+    expect(screen.getByText("Download")).toBeTruthy();
   });
 
   it("renders AI executive summary and suggested replies", () => {

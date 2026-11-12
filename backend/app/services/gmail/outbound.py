@@ -8,6 +8,7 @@ from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 
 from backend.app.core.errors import AppError, PolicyViolationError
+from backend.app.core.keyring_vault import KeyringVault
 from backend.app.services.ai.model_router import ModelRouter
 from backend.app.services.gmail.auth import decrypt_secret
 from backend.app.services.gmail.sync_service import _load_client_credentials
@@ -29,7 +30,7 @@ async def send_live_gmail_message(
         )
 
     client_id, client_secret = _load_client_credentials()
-    refresh_token = decrypt_secret(cred.encrypted_refresh_token)
+    refresh_token = KeyringVault.retrieve_token(account.id, fallback_encrypted=cred.encrypted_refresh_token)
     access_token = decrypt_secret(cred.encrypted_access_token) if cred.encrypted_access_token else None
 
     creds = Credentials(
@@ -81,7 +82,7 @@ async def modify_remote_gmail_labels(
             return False
 
         client_id, client_secret = _load_client_credentials()
-        refresh_token = decrypt_secret(cred.encrypted_refresh_token)
+        refresh_token = KeyringVault.retrieve_token(account_id, fallback_encrypted=cred.encrypted_refresh_token)
         access_token = decrypt_secret(cred.encrypted_access_token) if cred.encrypted_access_token else None
 
         creds = Credentials(

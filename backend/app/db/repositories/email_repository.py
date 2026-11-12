@@ -1,7 +1,8 @@
+import re
 import uuid
 from collections.abc import Sequence
 
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -39,15 +40,34 @@ class EmailRepository:
         if search_query:
             escaped = search_query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             pattern = f"%{escaped}%"
-            query = query.where(
-                or_(
-                    Email.subject.ilike(pattern, escape="\\"),
-                    Email.from_name.ilike(pattern, escape="\\"),
-                    Email.from_address.ilike(pattern, escape="\\"),
-                    Email.snippet.ilike(pattern, escape="\\"),
-                    Email.body_text.ilike(pattern, escape="\\"),
-                )
-            )
+            lexical_filters = [
+                Email.subject.ilike(pattern, escape="\\"),
+                Email.from_name.ilike(pattern, escape="\\"),
+                Email.from_address.ilike(pattern, escape="\\"),
+                Email.snippet.ilike(pattern, escape="\\"),
+                Email.body_text.ilike(pattern, escape="\\"),
+            ]
+            matching_uuids: list[uuid.UUID] = []
+            clean_q = re.sub(r"[^\w\s]", "", search_query.strip())
+            if clean_q:
+                try:
+                    match_expr = " AND ".join(f'"{word}"*' for word in clean_q.split() if word)
+                    fts_res = await self.session.execute(
+                        text("SELECT email_id FROM emails_fts WHERE emails_fts MATCH :match_expr LIMIT 200"),
+                        {"match_expr": match_expr},
+                    )
+                    for row in fts_res.fetchall():
+                        try:
+                            matching_uuids.append(uuid.UUID(str(row[0])))
+                        except Exception:
+                            pass
+                except Exception:
+                    pass
+
+            if matching_uuids:
+                query = query.where(or_(Email.id.in_(matching_uuids), *lexical_filters))
+            else:
+                query = query.where(or_(*lexical_filters))
 
         result = await self.session.execute(query)
         return result.scalars().all()

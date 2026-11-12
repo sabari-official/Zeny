@@ -12,6 +12,9 @@ import { AuraIntroScreen } from "./components/layout/AuraIntroScreen";
 import { EmailItem, AccountItem, AIClassificationMetadata, CategoryKey, SubcategoryKey } from "./types";
 import { classifyEmail, CATEGORY_DEFINITIONS } from "./services/classificationEngine";
 import { secureFetch } from "./services/apiClient";
+import { useMailboxStore } from "./stores/mailboxStore";
+import { useAccountStore } from "./stores/accountStore";
+import { useUIStore } from "./stores/uiStore";
 import { ArrowLeft } from "lucide-react";
 
 const ACCOUNT_COLORS = ["#0B57D0", "#137333", "#9333EA", "#D93025", "#B06000", "#007B83"];
@@ -58,67 +61,71 @@ interface RawTaskResponse {
 }
 
 export const App: React.FC = () => {
-  // Theme state: light or dark
-  const [theme, setTheme] = useState<"light" | "dark">(() => {
-    const saved = localStorage.getItem("zeny_theme");
-    return saved === "dark" || saved === "light" ? saved : "light";
-  });
+  // Decoupled Zustand Stores (Task 5.1)
+  const {
+    emails,
+    setEmails,
+    selectedEmail,
+    setSelectedEmail,
+    currentView,
+    setCurrentView,
+    activeQuickFilter,
+    setActiveQuickFilter,
+    sortBy,
+    setSortBy,
+    searchQuery,
+    setSearchQuery,
+    emailSearchQuery,
+    setEmailSearchQuery,
+    emailOffset,
+    setEmailOffset,
+    hasNextEmailPage,
+    setHasNextEmailPage,
+    isLoading,
+    setIsLoading,
+    isSyncing,
+    setIsSyncing,
+  } = useMailboxStore();
 
-  useEffect(() => {
-    document.documentElement.classList.toggle("dark", theme === "dark");
-    localStorage.setItem("zeny_theme", theme);
-  }, [theme]);
+  const {
+    accounts,
+    setAccounts,
+    selectedAccountId,
+    setSelectedAccountId,
+  } = useAccountStore();
 
-  const toggleTheme = () => {
-    setTheme((prev) => (prev === "light" ? "dark" : "light"));
-  };
+  const {
+    theme,
+    toggleTheme,
+    isSidebarCollapsed,
+    setIsSidebarCollapsed,
+    isTasksOpen,
+    setIsTasksOpen,
+    isAssistantOpen,
+    setIsAssistantOpen,
+    assistantPrivacyMode,
+    setAssistantPrivacyMode,
+    isBrainConsoleOpen,
+    setIsBrainConsoleOpen,
+    syncNotice,
+    setSyncNotice,
+    mailLoadErrors,
+    setMailLoadErrors,
+    composeState,
+    setComposeState,
+  } = useUIStore();
 
-  // Startup intro plays once per session so reloads and updates are instant
+  // Local component state
+  const [tasks, setTasks] = useState<ActionItemUI[]>([]);
+  const [focusedEmailId, setFocusedEmailId] = useState<string | null>(null);
   const [isIntroActive, setIsIntroActive] = useState(() => {
     return !sessionStorage.getItem("zeny_intro_seen");
   });
-
-  // Search & Navigation
-  const [searchQuery, setSearchQuery] = useState("");
-  const [emailSearchQuery, setEmailSearchQuery] = useState("");
-  const [emailOffset, setEmailOffset] = useState(0);
-  const [hasNextEmailPage, setHasNextEmailPage] = useState(false);
-  const [currentView, setCurrentView] = useState("stream:all");
-  const [activeQuickFilter, setActiveQuickFilter] = useState("all");
-  const [sortBy, setSortBy] = useState("newest");
-
-  // Selection & Details
-  const [selectedEmail, setSelectedEmail] = useState<EmailItem | null>(null);
-
-  // Multi-Account Scope ("all" or specific account_id)
-  const [selectedAccountId, setSelectedAccountId] = useState<string | "all">("all");
-
-  // Compose Modal State
-  const [composeState, setComposeState] = useState<{
-    isOpen: boolean;
-    initialTo?: string;
-    initialSubject?: string;
-    initialBody?: string;
-    contextEmailId?: string;
-    accountId?: string;
-  }>({ isOpen: false });
-
-  // Drawers & Views
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
-  const [isTasksOpen, setIsTasksOpen] = useState(false);
-  const [isAssistantOpen, setIsAssistantOpen] = useState(false);
-  const [assistantPrivacyMode, setAssistantPrivacyMode] = useState<"local_only" | "cloud_allowed">("local_only");
-  const [isBrainConsoleOpen, setIsBrainConsoleOpen] = useState(false);
-  const [isSyncing, setIsSyncing] = useState(false);
-  const [isLoading, setIsLoading] = useState(true);
-  const [syncNotice, setSyncNotice] = useState<{ kind: "success" | "error"; message: string } | null>(null);
-  const [mailLoadErrors, setMailLoadErrors] = useState<string[]>([]);
   const latestLoadId = useRef(0);
 
-  // Dynamic Data
-  const [accounts, setAccounts] = useState<AccountItem[]>([]);
-  const [emails, setEmails] = useState<EmailItem[]>([]);
-  const [tasks, setTasks] = useState<ActionItemUI[]>([]);
+  useEffect(() => {
+    document.documentElement.classList.toggle("dark", theme === "dark");
+  }, [theme]);
 
   useEffect(() => {
     const timeout = window.setTimeout(() => {
@@ -444,6 +451,7 @@ export const App: React.FC = () => {
   }, [accounts.length, handleManualSync]);
 
   const handleSelectEmail = async (email: EmailItem) => {
+    setFocusedEmailId(email.id);
     setSelectedEmail(email);
     if (!email.account_id) return;
 
@@ -577,6 +585,190 @@ export const App: React.FC = () => {
       accountId: selectedAccountId === "all" ? undefined : selectedAccountId,
     });
   };
+
+  // WCAG 2.1 AA Keyboard Navigation (Task 5.3)
+  // j/k: next/previous email, Enter/o: open email, e: archive, s: star, c: compose, /: search, Esc: dismiss/back
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isInput =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable ||
+          target.closest("[contenteditable='true']"));
+
+      // Always allow Escape to dismiss or blur
+      if (e.key === "Escape") {
+        if (isInput) {
+          target?.blur();
+          return;
+        }
+        if (composeState.isOpen) {
+          setComposeState({ isOpen: false });
+          return;
+        }
+        if (isTasksOpen) {
+          setIsTasksOpen(false);
+          return;
+        }
+        if (isAssistantOpen) {
+          setIsAssistantOpen(false);
+          return;
+        }
+        if (isBrainConsoleOpen) {
+          setIsBrainConsoleOpen(false);
+          return;
+        }
+        if (selectedEmail) {
+          setSelectedEmail(null);
+          return;
+        }
+        if (searchQuery) {
+          setSearchQuery("");
+          return;
+        }
+        if (focusedEmailId) {
+          setFocusedEmailId(null);
+          return;
+        }
+        return;
+      }
+
+      // Do not intercept standard typing inside inputs, textareas, or modals
+      if (isInput) return;
+      if (composeState.isOpen || isBrainConsoleOpen) return;
+
+      const key = e.key.toLowerCase();
+
+      // '/' -> Focus search input
+      if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        const searchInput = document.getElementById("global-search-input") as HTMLInputElement | null;
+        searchInput?.focus();
+        return;
+      }
+
+      // 'c' -> Open Compose modal
+      if (key === "c" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        handleOpenCompose();
+        return;
+      }
+
+      // Inside Reading Pane shortcuts
+      if (selectedEmail) {
+        if (key === "e") {
+          e.preventDefault();
+          void handleArchive(selectedEmail);
+          return;
+        }
+        if (key === "s") {
+          e.preventDefault();
+          void handleToggleStar(selectedEmail);
+          return;
+        }
+        if (key === "j" || e.key === "ArrowDown") {
+          e.preventDefault();
+          const currIdx = filteredEmails.findIndex((m) => m.id === selectedEmail.id);
+          if (currIdx >= 0 && currIdx < filteredEmails.length - 1) {
+            const nextEmail = filteredEmails[currIdx + 1];
+            void handleSelectEmail(nextEmail);
+          }
+          return;
+        }
+        if (key === "k" || e.key === "ArrowUp") {
+          e.preventDefault();
+          const currIdx = filteredEmails.findIndex((m) => m.id === selectedEmail.id);
+          if (currIdx > 0) {
+            const prevEmail = filteredEmails[currIdx - 1];
+            void handleSelectEmail(prevEmail);
+          }
+          return;
+        }
+        return;
+      }
+
+      // Email Stream List shortcuts
+      if (filteredEmails.length === 0) return;
+
+      // 'j' or ArrowDown -> navigate to next email
+      if (key === "j" || e.key === "ArrowDown") {
+        e.preventDefault();
+        setFocusedEmailId((currentId) => {
+          const currentIdx = filteredEmails.findIndex((m) => m.id === currentId);
+          if (currentIdx === -1) {
+            return filteredEmails[0]?.id || null;
+          }
+          const nextIdx = Math.min(filteredEmails.length - 1, currentIdx + 1);
+          return filteredEmails[nextIdx]?.id || null;
+        });
+        return;
+      }
+
+      // 'k' or ArrowUp -> navigate to previous email
+      if (key === "k" || e.key === "ArrowUp") {
+        e.preventDefault();
+        setFocusedEmailId((currentId) => {
+          const currentIdx = filteredEmails.findIndex((m) => m.id === currentId);
+          if (currentIdx === -1) {
+            return filteredEmails[0]?.id || null;
+          }
+          const prevIdx = Math.max(0, currentIdx - 1);
+          return filteredEmails[prevIdx]?.id || null;
+        });
+        return;
+      }
+
+      // Enter or 'o' -> Open focused email in reading pane
+      if (e.key === "Enter" || key === "o") {
+        if (focusedEmailId) {
+          e.preventDefault();
+          const target = filteredEmails.find((m) => m.id === focusedEmailId);
+          if (target) {
+            void handleSelectEmail(target);
+          }
+        }
+        return;
+      }
+
+      // 'e' -> Archive focused email
+      if (key === "e") {
+        if (focusedEmailId) {
+          e.preventDefault();
+          const target = filteredEmails.find((m) => m.id === focusedEmailId);
+          if (target) {
+            void handleArchive(target);
+          }
+        }
+        return;
+      }
+
+      // 's' -> Toggle star on focused email
+      if (key === "s") {
+        if (focusedEmailId) {
+          e.preventDefault();
+          const target = filteredEmails.find((m) => m.id === focusedEmailId);
+          if (target) {
+            void handleToggleStar(target);
+          }
+        }
+        return;
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [
+    filteredEmails,
+    selectedEmail,
+    focusedEmailId,
+    composeState.isOpen,
+    isTasksOpen,
+    isAssistantOpen,
+    isBrainConsoleOpen,
+    searchQuery,
+  ]);
 
   const handleOpenAssistantSource = async (source: { account_id: string; email_id: string }) => {
     const accountId = encodeURIComponent(source.account_id);
@@ -821,7 +1013,7 @@ export const App: React.FC = () => {
                   {/* Hierarchical Email List Table */}
                   <EmailRowList
                     emails={filteredEmails}
-                    selectedEmailId={null}
+                    selectedEmailId={focusedEmailId}
                     onSelectEmail={handleSelectEmail}
                     hasAccount={accounts.length > 0}
                     onOpenConnectAccount={() => setIsBrainConsoleOpen(true)}

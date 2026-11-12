@@ -122,7 +122,22 @@ class HybridRetrievalService:
         # 3. Clean and parse terms
         cleaned = re.sub(r"[^\w\s-]", " ", query_text)
         terms = [t.strip() for t in cleaned.split() if len(t.strip()) >= 2]
+
+        fts_rrf_scores: dict[str, float] = {}
         if terms:
+            try:
+                from sqlalchemy import text
+                match_expr = " OR ".join(f'"{t}"*' for t in terms)
+                fts_query = text(
+                    "SELECT email_id FROM emails_fts WHERE emails_fts MATCH :expr LIMIT 50"
+                )
+                fts_res = await session.execute(fts_query, {"expr": match_expr})
+                for rank_idx, row in enumerate(fts_res.fetchall()):
+                    # Reciprocal Rank Fusion (RRF) score: 1 / (60 + rank)
+                    fts_rrf_scores[str(row[0])] = 1.0 / (60.0 + rank_idx)
+            except Exception:
+                pass
+
             lexical_filters = []
             for t in terms:
                 pattern = f"%{t}%"
@@ -147,7 +162,9 @@ class HybridRetrievalService:
             from_addr = e.from_address or ""
             body = e.body_text or e.snippet or ""
 
-            score = calculate_relevance_score(subject, from_name, from_addr, body, terms)
+            base_score = calculate_relevance_score(subject, from_name, from_addr, body, terms)
+            fts_boost = fts_rrf_scores.get(str(e.id), 0.0) * 120.0
+            score = round(base_score + fts_boost, 2)
             excerpt = extract_relevant_passage(body, terms)
 
             scored_results.append(

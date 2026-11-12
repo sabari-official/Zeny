@@ -107,14 +107,35 @@ async def list_unified_emails(
     if category:
         stmt = stmt.where(Email.ai_category == category)
     if q and q.strip():
-        pattern = f"%{q.strip()}%"
-        stmt = stmt.where(
-            (Email.subject.ilike(pattern))
-            | (Email.from_name.ilike(pattern))
-            | (Email.from_address.ilike(pattern))
-            | (Email.snippet.ilike(pattern))
-            | (Email.body_text.ilike(pattern))
-        )
+        import re
+        from sqlalchemy import text
+        clean_q = re.sub(r"[^\w\s]", "", q.strip())
+        if clean_q:
+            try:
+                match_expr = " AND ".join(f'"{word}"*' for word in clean_q.split() if word)
+                fts_res = await db.execute(
+                    text("SELECT email_id FROM emails_fts WHERE emails_fts MATCH :match_expr LIMIT 200"),
+                    {"match_expr": match_expr},
+                )
+                matching_ids = [row[0] for row in fts_res.fetchall()]
+                if matching_ids:
+                    stmt = stmt.where(Email.id.in_(matching_ids))
+                else:
+                    pattern = f"%{clean_q}%"
+                    stmt = stmt.where(
+                        (Email.subject.ilike(pattern))
+                        | (Email.from_name.ilike(pattern))
+                        | (Email.from_address.ilike(pattern))
+                        | (Email.snippet.ilike(pattern))
+                    )
+            except Exception:
+                pattern = f"%{clean_q}%"
+                stmt = stmt.where(
+                    (Email.subject.ilike(pattern))
+                    | (Email.from_name.ilike(pattern))
+                    | (Email.from_address.ilike(pattern))
+                    | (Email.snippet.ilike(pattern))
+                )
     stmt = stmt.order_by(Email.internal_date.desc()).offset(offset).limit(limit)
     res = await db.execute(stmt)
     return [_serialize_email_item(e) for e in res.scalars().all()]
@@ -403,4 +424,94 @@ async def get_thread(
             )
             for m in thread.messages
         ],
+    )
+
+
+@router.get("/emails/{email_id}/attachments/{attachment_id}/download")
+async def download_email_attachment(
+    email_id: uuid.UUID,
+    attachment_id: uuid.UUID,
+    account_id: uuid.UUID = Query(..., description="Required Gmail account ID boundary"),
+    db: AsyncSession = Depends(get_db),
+):
+    """Downloads or streams attachment binary from disk or Gmail API."""
+    import base64
+    from fastapi.responses import Response
+    from backend.app.models.email import EmailAttachment
+    from backend.app.models.account import OAuthCredential
+    from backend.app.core.keyring_vault import KeyringVault
+    from backend.app.services.gmail.auth import decrypt_secret
+    from backend.app.services.gmail.sync_service import _load_client_credentials
+    from google.oauth2.credentials import Credentials
+    from googleapiclient.discovery import build
+
+    if await get_profile_account(db, account_id) is None:
+        raise NotFoundError("Account not found.")
+
+    email = await db.scalar(
+        select(Email).where(Email.id == email_id, Email.gmail_account_id == account_id)
+    )
+    if not email:
+        raise NotFoundError("Email not found.")
+
+    attachment = await db.scalar(
+        select(EmailAttachment).where(
+            EmailAttachment.id == attachment_id,
+            EmailAttachment.email_id == email_id,
+        )
+    )
+    if not attachment:
+        raise NotFoundError("Attachment not found.")
+
+    # Check local cache first
+    cache_dir = settings.app_data_dir / "attachments"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    cache_file = cache_dir / f"{attachment.id}_{attachment.filename}"
+
+    if cache_file.exists():
+        content = cache_file.read_bytes()
+    else:
+        cred = await db.scalar(
+            select(OAuthCredential).where(OAuthCredential.gmail_account_id == account_id)
+        )
+        if not cred or not cred.encrypted_refresh_token:
+            raise NotFoundError("Account credentials unavailable for attachment fetch.")
+
+        client_id, client_secret = _load_client_credentials()
+        refresh_token = KeyringVault.retrieve_token(account_id, fallback_encrypted=cred.encrypted_refresh_token)
+        access_token = decrypt_secret(cred.encrypted_access_token) if cred.encrypted_access_token else None
+
+        creds = Credentials(
+            token=access_token,
+            refresh_token=refresh_token,
+            token_uri="https://oauth2.googleapis.com/token",
+            client_id=client_id,
+            client_secret=client_secret,
+            scopes=["https://www.googleapis.com/auth/gmail.readonly"],
+        )
+        service = build("gmail", "v1", credentials=creds)
+        res = service.users().messages().attachments().get(
+            userId="me",
+            messageId=email.gmail_message_id,
+            id=attachment.gmail_attachment_id,
+        ).execute()
+
+        raw_data = res.get("data", "")
+        content = base64.urlsafe_b64decode(raw_data)
+        # Cache for offline access
+        try:
+            cache_file.write_bytes(content)
+            attachment.local_storage_ref = str(cache_file)
+            attachment.download_status = "downloaded"
+            await db.commit()
+        except Exception:
+            pass
+
+    safe_filename = attachment.filename.replace('"', "").replace("\n", "").replace("\r", "")
+    return Response(
+        content=content,
+        media_type=attachment.mime_type or "application/octet-stream",
+        headers={
+            "Content-Disposition": f'attachment; filename="{safe_filename}"',
+        },
     )

@@ -12,6 +12,7 @@ from backend.app.db.repositories.job_repository import JobRepository
 from backend.app.db.session import get_db
 from backend.app.models.account import GmailAccount, OAuthCredential
 from backend.app.observability.logging import get_logger
+from backend.app.core.keyring_vault import KeyringVault
 from backend.app.services.gmail.auth import decrypt_secret, revoke_google_token
 
 router = APIRouter(prefix="/accounts", tags=["Accounts"])
@@ -279,11 +280,12 @@ async def disconnect_account(
     token_to_revoke = ""
     if cred:
         try:
-            refresh_token = decrypt_secret(cred.encrypted_refresh_token)
+            refresh_token = KeyringVault.retrieve_token(account_id, fallback_encrypted=cred.encrypted_refresh_token, decrypt_func=decrypt_secret)
             access_token = (
                 decrypt_secret(cred.encrypted_access_token) if cred.encrypted_access_token else ""
             )
             token_to_revoke = refresh_token or access_token
+            KeyringVault.delete_token(account_id)
         except Exception as exc:
             # Local disconnection must still succeed if the keyring or provider is unavailable.
             logger.warning("oauth_revocation_not_confirmed", error_type=type(exc).__name__)
