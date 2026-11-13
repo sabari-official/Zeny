@@ -5,19 +5,22 @@ import { Toolbar } from "./components/layout/Toolbar";
 import { EmailRowList } from "./components/layout/EmailRowList";
 import { ReadingPane } from "./components/layout/ReadingPane";
 import { ComposeModal } from "./components/layout/ComposeModal";
+import { KeyboardShortcutsModal } from "./components/layout/KeyboardShortcutsModal";
 import { AssistantDrawer } from "./components/layout/AssistantDrawer";
 import { TasksDrawer, ActionItemUI } from "./components/layout/TasksDrawer";
 import { BrainConsoleView } from "./components/layout/BrainConsoleView";
 import { AuraIntroScreen } from "./components/layout/AuraIntroScreen";
+import { ExecutiveBriefing } from "./components/layout/ExecutiveBriefing";
 import { EmailItem, AccountItem, AIClassificationMetadata, CategoryKey, SubcategoryKey } from "./types";
 import { classifyEmail, CATEGORY_DEFINITIONS } from "./services/classificationEngine";
 import { secureFetch } from "./services/apiClient";
 import { useMailboxStore } from "./stores/mailboxStore";
 import { useAccountStore } from "./stores/accountStore";
 import { useUIStore } from "./stores/uiStore";
+import { ErrorBoundary } from "./components/ui/ErrorBoundary";
 import { ArrowLeft } from "lucide-react";
 
-const ACCOUNT_COLORS = ["#0B57D0", "#137333", "#9333EA", "#D93025", "#B06000", "#007B83"];
+const ACCOUNT_COLORS = ["#2563eb", "#10b981", "#8b5cf6", "#ef4444", "#f59e0b", "#06b6d4"];
 const EMAIL_PAGE_SIZE = 100;
 
 interface RawEmailResponse {
@@ -121,6 +124,7 @@ export const App: React.FC = () => {
   const [isIntroActive, setIsIntroActive] = useState(() => {
     return !sessionStorage.getItem("zeny_intro_seen");
   });
+  const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
   const latestLoadId = useRef(0);
 
   useEffect(() => {
@@ -249,7 +253,7 @@ export const App: React.FC = () => {
             id: item.id,
             account_id: item.gmail_account_id,
             account_email: matchingAccount?.email_address || "",
-            account_color: matchingAccount?.color || "#0B57D0",
+            account_color: matchingAccount?.color || "#2563eb",
             thread_id: item.thread_id,
             from_name: item.from_name || item.from_address || "Unknown",
             from_address: item.from_address || "",
@@ -351,7 +355,7 @@ export const App: React.FC = () => {
         return pB - pA;
       }
       if (sortBy === "sender") {
-        return a.from_name.localeCompare(b.from_name);
+        return (a.from_name || "").localeCompare(b.from_name || "");
       }
       // default: newest first
       return new Date(b.internal_date).getTime() - new Date(a.internal_date).getTime();
@@ -423,33 +427,6 @@ export const App: React.FC = () => {
     }
   }, [accounts, isSyncing, loadData, selectedAccountId]);
 
-  // Automatic background synchronization
-  useEffect(() => {
-    if (accounts.length === 0) return;
-
-    // Quick initial sync upon load
-    const initialTimer = setTimeout(() => {
-      void handleManualSync(true);
-    }, 600);
-
-    // Auto-sync every 15 seconds so incoming emails appear automatically
-    const syncInterval = setInterval(() => {
-      void handleManualSync(true);
-    }, 15000);
-
-    // Sync immediately when user switches focus to the app
-    const onFocus = () => {
-      void handleManualSync(true);
-    };
-    window.addEventListener("focus", onFocus);
-
-    return () => {
-      clearTimeout(initialTimer);
-      clearInterval(syncInterval);
-      window.removeEventListener("focus", onFocus);
-    };
-  }, [accounts.length, handleManualSync]);
-
   const handleSelectEmail = async (email: EmailItem) => {
     setFocusedEmailId(email.id);
     setSelectedEmail(email);
@@ -476,6 +453,48 @@ export const App: React.FC = () => {
       );
     }
   };
+
+  const handleSelectEmailById = useCallback(
+    async (emailId: string) => {
+      const target = emails.find((e) => e.id === emailId);
+      if (target) {
+        await handleSelectEmail(target);
+        return;
+      }
+      const accId = selectedAccountId === "all" ? accounts[0]?.id || "" : selectedAccountId;
+      if (!accId) return;
+
+      const result = await secureFetch<RawEmailDetailResponse>(
+        `/emails/${encodeURIComponent(emailId)}?account_id=${encodeURIComponent(accId)}`
+      );
+      if (result.ok && result.data) {
+        const item = result.data;
+        const matchingAccount = accounts.find((a) => a.id === item.gmail_account_id);
+        const mapped: EmailItem = {
+          id: item.id,
+          account_id: item.gmail_account_id,
+          account_email: matchingAccount?.email_address || "",
+          account_color: matchingAccount?.color || "#2563eb",
+          thread_id: item.thread_id,
+          from_name: item.from_name || item.from_address || "Unknown",
+          from_address: item.from_address,
+          subject: item.subject || "(No Subject)",
+          snippet: item.snippet || "",
+          internal_date: item.internal_date,
+          is_unread: item.is_unread,
+          is_starred: item.is_starred,
+          provider_labels: item.provider_labels || [],
+          body_text: item.body_text,
+          body_html_sanitized: item.body_html_sanitized,
+          recipients: item.recipients || [],
+          attachments: item.attachments || [],
+        };
+        setFocusedEmailId(mapped.id);
+        setSelectedEmail(mapped);
+      }
+    },
+    [accounts, emails, selectedAccountId]
+  );
 
   const handleToggleStar = async (email: EmailItem) => {
     const nextStarred = !email.is_starred;
@@ -649,6 +668,27 @@ export const App: React.FC = () => {
         return;
       }
 
+      // '?' -> Toggle keyboard shortcuts cheatsheet
+      if (e.key === "?" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        setIsShortcutsOpen((prev) => !prev);
+        return;
+      }
+
+      // 't' -> Toggle action items drawer
+      if (key === "t" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        setIsTasksOpen(!isTasksOpen);
+        return;
+      }
+
+      // 'a' -> Toggle AI assistant drawer
+      if (key === "a" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        setIsAssistantOpen(!isAssistantOpen);
+        return;
+      }
+
       // 'c' -> Open Compose modal
       if (key === "c" && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
@@ -789,7 +829,7 @@ export const App: React.FC = () => {
       id: email.id,
       account_id: email.gmail_account_id,
       account_email: account?.email_address || "",
-      account_color: account?.color || "#0B57D0",
+      account_color: account?.color || "#2563eb",
       thread_id: email.thread_id,
       from_name: email.from_name || email.from_address || "Unknown",
       from_address: email.from_address,
@@ -865,13 +905,14 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div className="flex flex-col h-screen w-screen overflow-hidden bg-[#F8FAFD] dark:bg-[#07090E] text-[#1F1F1F] dark:text-slate-100 font-sans transition-colors duration-200">
+    <div className="flex flex-col h-screen w-screen overflow-hidden bg-background text-foreground font-sans transition-colors duration-200">
       {/* Startup Intro Sequence (Runs once per session) */}
       {isIntroActive && (
         <AuraIntroScreen
           onComplete={() => {
             sessionStorage.setItem("zeny_intro_seen", "true");
             setIsIntroActive(false);
+            void loadData();
           }}
         />
       )}
@@ -900,6 +941,7 @@ export const App: React.FC = () => {
             onSelectFilter={setActiveQuickFilter}
             onToggleSidebar={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
             onOpenSettings={() => setIsBrainConsoleOpen(true)}
+            onOpenShortcuts={() => setIsShortcutsOpen(true)}
             onToggleTasks={() => setIsTasksOpen(!isTasksOpen)}
             onOpenAssistant={() => setIsAssistantOpen(true)}
             onManualSync={handleManualSync}
@@ -965,37 +1007,48 @@ export const App: React.FC = () => {
             />
 
             {/* Center Canvas (Email Stream Table OR Reading Pane) */}
-            <div className="flex-1 flex flex-col h-full bg-white dark:bg-[#0F1422] rounded-2xl m-2 ml-0 shadow-2xs border border-[#E0E2EC] dark:border-slate-800 overflow-hidden transition-colors duration-200">
+            <div className="flex-1 flex flex-col h-full bg-card rounded-2xl m-2 ml-0 shadow-2xs border border-border overflow-hidden transition-colors duration-200">
               {selectedEmail ? (
                 /* Full Reading Pane View with Back Button */
                 <div className="flex-1 flex flex-col h-full overflow-hidden">
-                  <div className="h-12 px-4 border-b border-[#E0E2EC] dark:border-slate-800 flex items-center gap-3 bg-white dark:bg-[#0F1422] shrink-0">
+                  <div className="h-12 px-4 border-b border-border flex items-center gap-3 bg-card shrink-0">
                     <button
                       onClick={() => setSelectedEmail(null)}
-                      className="p-2 rounded-xl hover:bg-black/5 dark:hover:bg-white/10 text-[#444746] dark:text-slate-300 transition-colors"
+                      className="p-2 rounded-xl hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
                       title="Back to inbox"
                     >
                       <ArrowLeft className="w-5 h-5" />
                     </button>
-                    <span className="text-sm font-bold text-[#1F1F1F] dark:text-white truncate">
+                    <span className="text-sm font-bold text-foreground truncate">
                       {selectedEmail.subject}
                     </span>
                   </div>
                   <div className="flex-1 overflow-y-auto">
-                    <ReadingPane
-                      email={selectedEmail}
-                      onAskAssistantAboutEmail={handleExtractTasksFromEmail}
-                      onToggleStar={handleToggleStar}
-                      onToggleRead={handleToggleRead}
-                      onArchive={handleArchive}
-                      onTrash={handleTrash}
-                      onReplyWithDraft={handleReplyWithDraft}
-                    />
+                    <ErrorBoundary fallbackTitle="Unable to display this conversation">
+                      <ReadingPane
+                        email={selectedEmail}
+                        onAskAssistantAboutEmail={handleExtractTasksFromEmail}
+                        onToggleStar={handleToggleStar}
+                        onToggleRead={handleToggleRead}
+                        onArchive={handleArchive}
+                        onTrash={handleTrash}
+                        onReplyWithDraft={handleReplyWithDraft}
+                      />
+                    </ErrorBoundary>
                   </div>
                 </div>
               ) : (
                 /* Standard Email Stream View */
                 <div className="flex-1 flex flex-col h-full overflow-hidden">
+                  {/* Autonomous AI Executive Daily Briefing (Milestone 3) */}
+                  <ErrorBoundary fallbackTitle="Executive digest temporarily unavailable">
+                    <ExecutiveBriefing
+                      selectedAccountId={selectedAccountId}
+                      onSelectEmailById={handleSelectEmailById}
+                      onOpenTasks={() => setIsTasksOpen(true)}
+                    />
+                  </ErrorBoundary>
+
                   {/* Top Action & Sorting Toolbar */}
                   <Toolbar
                     totalCount={filteredEmails.length}
@@ -1011,15 +1064,17 @@ export const App: React.FC = () => {
                   />
 
                   {/* Hierarchical Email List Table */}
-                  <EmailRowList
-                    emails={filteredEmails}
-                    selectedEmailId={focusedEmailId}
-                    onSelectEmail={handleSelectEmail}
-                    hasAccount={accounts.length > 0}
-                    onOpenConnectAccount={() => setIsBrainConsoleOpen(true)}
-                    onRefresh={handleManualSync}
-                    isLoading={isLoading}
-                  />
+                  <ErrorBoundary fallbackTitle="Unable to render email list">
+                    <EmailRowList
+                      emails={filteredEmails}
+                      selectedEmailId={focusedEmailId}
+                      onSelectEmail={handleSelectEmail}
+                      hasAccount={accounts.length > 0}
+                      onOpenConnectAccount={() => setIsBrainConsoleOpen(true)}
+                      onRefresh={handleManualSync}
+                      isLoading={isLoading}
+                    />
+                  </ErrorBoundary>
                 </div>
               )}
             </div>
@@ -1060,6 +1115,11 @@ export const App: React.FC = () => {
                 });
                 void loadData(true);
               }}
+            />
+            {/* Keyboard Shortcuts Cheatsheet Modal */}
+            <KeyboardShortcutsModal
+              isOpen={isShortcutsOpen}
+              onClose={() => setIsShortcutsOpen(false)}
             />
           </div>
         </>

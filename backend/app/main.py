@@ -59,7 +59,20 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         ai_privacy_mode=settings.ai_privacy_mode,
         env=settings.app_env,
     )
+    try:
+        from backend.app.services.ai.enrichment_worker import start_enrichment_worker, stop_enrichment_worker
+        if settings.app_env != "test":
+            await start_enrichment_worker()
+    except Exception as exc:
+        logger.warning("ai_enrichment_worker_start_failed", error=str(exc))
+
     yield
+
+    try:
+        if settings.app_env != "test":
+            await stop_enrichment_worker()
+    except Exception:
+        pass
     logger.info("api_stopped")
 
 
@@ -118,9 +131,13 @@ def create_app() -> FastAPI:
         async def serve_spa_fallback(full_path: str) -> Response:
             if full_path.startswith("api/"):
                 raise StarletteHTTPException(status_code=404, detail="API route not found")
-            file_path = dist_dir / full_path
-            if file_path.exists() and file_path.is_file():
-                return FileResponse(file_path)
+            resolved_dist = dist_dir.resolve()
+            try:
+                candidate_path = (dist_dir / full_path).resolve()
+            except Exception:
+                return render_index()
+            if candidate_path.is_relative_to(resolved_dist) and candidate_path.is_file():
+                return FileResponse(candidate_path)
             return render_index()
 
     return app

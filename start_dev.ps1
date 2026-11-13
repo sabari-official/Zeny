@@ -15,12 +15,14 @@ if (-not (Test-Path "D:\temp")) {
 Write-Host "      Temp path ready: D:\temp" -ForegroundColor Green
 
 Write-Host "[2/3] Checking file locks on sidecar binary..." -ForegroundColor Yellow
+Stop-Process -Name "gmail-ai-agent", "Zeny", "aura_backend" -Force -ErrorAction SilentlyContinue
+$sourceBin = "src-tauri\binaries\aura_backend-x86_64-pc-windows-msvc.exe"
 $targetDebugBin = "src-tauri\target\debug\aura_backend.exe"
-if (Test-Path $targetDebugBin) {
-    Remove-Item -Force $targetDebugBin -ErrorAction SilentlyContinue
-    Write-Host "      Cleaned old debug sidecar binary." -ForegroundColor Green
-} else {
-    Write-Host "      No conflicting binary locks found." -ForegroundColor Green
+if (Test-Path $sourceBin) {
+    if (-not (Test-Path "src-tauri\target\debug")) {
+        New-Item -ItemType Directory -Path "src-tauri\target\debug" -Force | Out-Null
+    }
+    Copy-Item $sourceBin -Destination $targetDebugBin -Force -ErrorAction SilentlyContinue
 }
 
 Write-Host "[3/3] Launching Tauri Desktop Dev Server..." -ForegroundColor Yellow

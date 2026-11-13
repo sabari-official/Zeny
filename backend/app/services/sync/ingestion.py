@@ -9,6 +9,7 @@ from sqlalchemy.orm import selectinload
 from backend.app.jobs.state_machine import transition_job_status
 from backend.app.models.email import Email, EmailAttachment, EmailRecipient, EmailThread
 from backend.app.models.jobs import ProcessingJob
+from backend.app.models.tasks import ActionItem
 from backend.app.observability.logging import get_logger
 from backend.app.services.gmail.parser import compute_content_hash
 
@@ -95,14 +96,16 @@ async def ingest_email_record(
         existing_email.is_unread = "UNREAD" in provider_labels
         existing_email.is_starred = "STARRED" in provider_labels
         existing_email.content_hash = content_hash
-        existing_email.ai_category = intel["category"]
-        existing_email.ai_subcategory = intel["subcategory"]
-        existing_email.ai_priority = intel["priority"]
-        existing_email.ai_intent = intel["intent"]
-        existing_email.ai_summary = intel["summary"]
-        existing_email.is_urgent = intel["is_urgent"]
-        existing_email.needs_reply_soon = intel["needs_reply_soon"]
-        existing_email.is_action_required = intel["is_action_required"]
+        # Preserve AI enrichment if already completed by the worker
+        if not existing_email.ai_enriched_at:
+            existing_email.ai_category = intel["category"]
+            existing_email.ai_subcategory = intel["subcategory"]
+            existing_email.ai_priority = intel["priority"]
+            existing_email.ai_intent = intel["intent"]
+            existing_email.ai_summary = intel["summary"]
+            existing_email.is_urgent = intel["is_urgent"]
+            existing_email.needs_reply_soon = intel["needs_reply_soon"]
+            existing_email.is_action_required = intel["is_action_required"]
         existing_email.recipients = [
             EmailRecipient(
                 recipient_type=r.get("type", "to"),
@@ -121,6 +124,12 @@ async def ingest_email_record(
             )
             for a in attachments
         ]
+        if not existing_email.ai_enriched_at:
+            try:
+                from backend.app.services.ai.enrichment_worker import enqueue_email_for_enrichment
+                enqueue_email_for_enrichment(existing_email.id)
+            except Exception:
+                pass
         return existing_email
 
     # 3. Create new email
@@ -171,6 +180,38 @@ async def ingest_email_record(
             size_bytes=a.get("size_bytes", 0),
         )
         session.add(att)
+
+    # 6. Extract action candidates if action signals are detected
+    if new_email.is_action_required or new_email.is_urgent or new_email.needs_reply_soon:
+        try:
+            from backend.app.models.account import GmailAccount
+            from backend.app.services.tasks.extractor import TaskExtractionService
+
+            acc = await session.get(GmailAccount, account_id)
+            if acc:
+                proposals = TaskExtractionService.extract_from_email(new_email)
+                for prop in proposals[:3]:  # Limit to top 3 evidence-grounded proposals per email
+                    existing_task = await session.scalar(
+                        select(ActionItem).where(
+                            ActionItem.source_email_id == new_email.id,
+                            ActionItem.title == prop.title,
+                        )
+                    )
+                    if not existing_task:
+                        action_item = TaskExtractionService.to_action_item_model(
+                            proposal=prop,
+                            user_id=acc.user_id,
+                            gmail_account_id=account_id,
+                        )
+                        session.add(action_item)
+        except Exception as task_err:
+            logger.warning("task_extraction_on_ingest_failed", error=str(task_err))
+
+    try:
+        from backend.app.services.ai.enrichment_worker import enqueue_email_for_enrichment
+        enqueue_email_for_enrichment(new_email.id)
+    except Exception:
+        pass
 
     return new_email
 

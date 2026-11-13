@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.core.config import settings
 from backend.app.core.errors import NotFoundError
 from backend.app.core.ownership import get_profile_account
 from backend.app.db.repositories.email_repository import EmailRepository
@@ -43,11 +44,27 @@ class EmailDetailResponse(EmailListItem):
     suggested_replies: list[str] = []
 
 
+class ThreadMessageItem(EmailListItem):
+    body_text: str | None = None
+    body_html_sanitized: str | None = None
+    recipients: list[dict[str, Any]] = []
+    attachments: list[dict[str, Any]] = []
+
+
 class ThreadResponse(BaseModel):
     id: str
     gmail_thread_id: str
     subject_normalized: str | None
-    messages: list[EmailListItem]
+    messages: list[ThreadMessageItem]
+
+
+class EmailCountsResponse(BaseModel):
+    total: int
+    unread: int
+    starred: int
+    urgent: int
+    action_required: int
+    reply_soon: int
 
 
 from sqlalchemy import select
@@ -104,31 +121,47 @@ async def list_unified_emails(
     stmt = select(Email).where(Email.gmail_account_id.in_(account_ids))
     if unread_only:
         stmt = stmt.where(Email.is_unread.is_(True))
-    if category:
-        stmt = stmt.where(Email.ai_category == category)
+    if category and isinstance(category, str) and category.strip():
+        stmt = stmt.where(Email.ai_category == category.strip())
     if q and q.strip():
         import re
         from sqlalchemy import text
+        from backend.app.db.session import is_postgres, is_sqlite
         clean_q = re.sub(r"[^\w\s]", "", q.strip())
         if clean_q:
+            words = [w for w in clean_q.split() if w]
+            matching_ids = []
             try:
-                match_expr = " AND ".join(f'"{word}"*' for word in clean_q.split() if word)
-                fts_res = await db.execute(
-                    text("SELECT email_id FROM emails_fts WHERE emails_fts MATCH :match_expr LIMIT 200"),
-                    {"match_expr": match_expr},
-                )
-                matching_ids = [row[0] for row in fts_res.fetchall()]
-                if matching_ids:
-                    stmt = stmt.where(Email.id.in_(matching_ids))
-                else:
-                    pattern = f"%{clean_q}%"
-                    stmt = stmt.where(
-                        (Email.subject.ilike(pattern))
-                        | (Email.from_name.ilike(pattern))
-                        | (Email.from_address.ilike(pattern))
-                        | (Email.snippet.ilike(pattern))
+                if is_sqlite() and words:
+                    match_expr = " AND ".join(f'"{word}"*' for word in words)
+                    fts_res = await db.execute(
+                        text("SELECT email_id FROM emails_fts WHERE emails_fts MATCH :match_expr LIMIT 200"),
+                        {"match_expr": match_expr},
                     )
+                    matching_ids = [row[0] for row in fts_res.fetchall()]
+                elif is_postgres() and words:
+                    fts_res = await db.execute(
+                        text(
+                            """
+                            SELECT id FROM emails 
+                            WHERE to_tsvector('english', 
+                                coalesce(subject, '') || ' ' || 
+                                coalesce(body_text, '') || ' ' || 
+                                coalesce(from_name, '') || ' ' || 
+                                coalesce(from_address, ''))
+                                  @@ plainto_tsquery('english', :match_expr)
+                            LIMIT 200
+                            """
+                        ),
+                        {"match_expr": clean_q},
+                    )
+                    matching_ids = [str(row[0]) for row in fts_res.fetchall()]
             except Exception:
+                matching_ids = []
+
+            if matching_ids:
+                stmt = stmt.where(Email.id.in_(matching_ids))
+            else:
                 pattern = f"%{clean_q}%"
                 stmt = stmt.where(
                     (Email.subject.ilike(pattern))
@@ -139,6 +172,52 @@ async def list_unified_emails(
     stmt = stmt.order_by(Email.internal_date.desc()).offset(offset).limit(limit)
     res = await db.execute(stmt)
     return [_serialize_email_item(e) for e in res.scalars().all()]
+
+
+@router.get("/emails/counts", response_model=EmailCountsResponse)
+async def get_email_counts(
+    account_id: uuid.UUID | None = Query(None),
+    db: AsyncSession = Depends(get_db),
+) -> EmailCountsResponse:
+    """Returns exact aggregate counts for the sidebar and header badges across the mailbox."""
+    from sqlalchemy import func
+
+    if account_id:
+        acc = await db.scalar(
+            select(GmailAccount.id).where(
+                GmailAccount.id == account_id,
+                GmailAccount.profile_id == settings.local_profile_id,
+            )
+        )
+        if not acc:
+            return EmailCountsResponse(total=0, unread=0, starred=0, urgent=0, action_required=0, reply_soon=0)
+        account_ids = [account_id]
+    else:
+        accts_res = await db.execute(
+            select(GmailAccount.id).where(
+                GmailAccount.profile_id == settings.local_profile_id,
+                GmailAccount.status == "active",
+            )
+        )
+        account_ids = accts_res.scalars().all()
+        if not account_ids:
+            return EmailCountsResponse(total=0, unread=0, starred=0, urgent=0, action_required=0, reply_soon=0)
+
+    total = (await db.execute(select(func.count(Email.id)).where(Email.gmail_account_id.in_(account_ids)))).scalar() or 0
+    unread = (await db.execute(select(func.count(Email.id)).where(Email.gmail_account_id.in_(account_ids), Email.is_unread.is_(True)))).scalar() or 0
+    starred = (await db.execute(select(func.count(Email.id)).where(Email.gmail_account_id.in_(account_ids), Email.is_starred.is_(True)))).scalar() or 0
+    urgent = (await db.execute(select(func.count(Email.id)).where(Email.gmail_account_id.in_(account_ids), Email.is_urgent.is_(True)))).scalar() or 0
+    action_req = (await db.execute(select(func.count(Email.id)).where(Email.gmail_account_id.in_(account_ids), Email.is_action_required.is_(True)))).scalar() or 0
+    reply_soon = (await db.execute(select(func.count(Email.id)).where(Email.gmail_account_id.in_(account_ids), Email.needs_reply_soon.is_(True)))).scalar() or 0
+
+    return EmailCountsResponse(
+        total=total,
+        unread=unread,
+        starred=starred,
+        urgent=urgent,
+        action_required=action_req,
+        reply_soon=reply_soon,
+    )
 
 
 @router.patch("/emails/{email_id}/toggle-star")
@@ -344,11 +423,37 @@ async def get_email(
     repo = EmailRepository(db)
     email = await repo.get_email_by_id(account_id=account_id, email_id=email_id)
 
-    suggested_replies = [
-        "Thank you for reaching out. I'll review and get back to you.",
-        "Received and confirmed. Thank you!",
-        "Could you please provide a few more details on this?",
-    ]
+    # Dynamic contextual quick reply recommendations based on email classification and intent
+    if email.ai_category == "finance_and_billing":
+        suggested_replies = [
+            "Invoice received and forwarded for processing.",
+            "Payment scheduled. Thank you!",
+            "Could you please share the updated itemized receipt?",
+        ]
+    elif email.ai_category == "career_and_professional":
+        suggested_replies = [
+            "Thank you for reaching out. I would be happy to discuss further.",
+            "I have confirmed my availability and look forward to speaking.",
+            "Could you share a brief overview of the role and timeline?",
+        ]
+    elif email.ai_category == "development_and_projects":
+        suggested_replies = [
+            "Reviewed the changes and approved.",
+            "I will test this build locally and follow up with results.",
+            "Left detailed feedback in the review comments.",
+        ]
+    elif email.needs_reply_soon or email.is_urgent:
+        suggested_replies = [
+            "On it right now. Will follow up shortly.",
+            "Acknowledged. I'll have this finalized by EOD.",
+            "Received. Let's schedule a quick sync to align.",
+        ]
+    else:
+        suggested_replies = [
+            "Thank you for the update. I'll review and follow up.",
+            "Received and confirmed. Thank you!",
+            "Could you please provide a few more details on this?",
+        ]
 
     return EmailDetailResponse(
         id=str(email.id),
@@ -395,7 +500,7 @@ async def get_email(
 
 @router.get("/threads/{thread_id}", response_model=ThreadResponse)
 async def get_thread(
-    thread_id: uuid.UUID,
+    thread_id: str,
     account_id: uuid.UUID = Query(..., description="Required Gmail account ID boundary"),
     db: AsyncSession = Depends(get_db),
 ) -> ThreadResponse:
@@ -409,7 +514,7 @@ async def get_thread(
         gmail_thread_id=thread.gmail_thread_id,
         subject_normalized=thread.subject_normalized,
         messages=[
-            EmailListItem(
+            ThreadMessageItem(
                 id=str(m.id),
                 gmail_account_id=str(m.gmail_account_id),
                 thread_id=str(m.thread_id),
@@ -421,6 +526,34 @@ async def get_thread(
                 is_unread=m.is_unread,
                 is_starred=m.is_starred,
                 provider_labels=m.provider_labels,
+                ai_category=m.ai_category,
+                ai_subcategory=m.ai_subcategory,
+                ai_priority=m.ai_priority,
+                ai_intent=m.ai_intent,
+                ai_summary=m.ai_summary,
+                is_urgent=bool(m.is_urgent),
+                needs_reply_soon=bool(m.needs_reply_soon),
+                is_action_required=bool(m.is_action_required),
+                body_text=m.body_text,
+                body_html_sanitized=m.body_html_sanitized,
+                recipients=[
+                    {
+                        "type": r.recipient_type,
+                        "name": r.display_name,
+                        "address": r.email_address,
+                    }
+                    for r in (m.recipients or [])
+                ],
+                attachments=[
+                    {
+                        "id": str(att.id),
+                        "filename": att.filename,
+                        "mime_type": att.mime_type,
+                        "size_bytes": att.size_bytes,
+                        "download_status": att.download_status,
+                    }
+                    for att in (m.attachments or [])
+                ],
             )
             for m in thread.messages
         ],
@@ -463,10 +596,15 @@ async def download_email_attachment(
     if not attachment:
         raise NotFoundError("Attachment not found.")
 
-    # Check local cache first
+    # Check local cache first with path-traversal prevention and character sanitization
+    import re
+    from pathlib import PurePath
+
     cache_dir = settings.app_data_dir / "attachments"
     cache_dir.mkdir(parents=True, exist_ok=True)
-    cache_file = cache_dir / f"{attachment.id}_{attachment.filename}"
+    raw_name = PurePath(attachment.filename or "attachment.bin").name
+    safe_disk_name = re.sub(r'[\\/*?:"<>|\s]+', "_", raw_name) or "attachment.bin"
+    cache_file = cache_dir / f"{attachment.id}_{safe_disk_name}"
 
     if cache_file.exists():
         content = cache_file.read_bytes()
@@ -489,15 +627,26 @@ async def download_email_attachment(
             client_secret=client_secret,
             scopes=["https://www.googleapis.com/auth/gmail.readonly"],
         )
-        service = build("gmail", "v1", credentials=creds)
-        res = service.users().messages().attachments().get(
-            userId="me",
-            messageId=email.gmail_message_id,
-            id=attachment.gmail_attachment_id,
-        ).execute()
 
+        def _fetch_attachment():
+            if creds.expiry is None or creds.expired:
+                try:
+                    from functools import partial
+                    from google.auth.transport.requests import Request
+                    creds.refresh(partial(Request(), timeout=10))
+                except Exception:
+                    pass
+            service = build("gmail", "v1", credentials=creds)
+            return service.users().messages().attachments().get(
+                userId="me",
+                messageId=email.gmail_message_id,
+                id=attachment.gmail_attachment_id,
+            ).execute()
+
+        res = await asyncio.to_thread(_fetch_attachment)
         raw_data = res.get("data", "")
-        content = base64.urlsafe_b64decode(raw_data)
+        padded = raw_data + "=" * (-len(raw_data) % 4)
+        content = base64.urlsafe_b64decode(padded)
         # Cache for offline access
         try:
             cache_file.write_bytes(content)

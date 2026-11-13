@@ -78,168 +78,177 @@ class SQLiteExportService:
             ) from exc
 
         conn = sqlite3.connect(str(output_path))
-        cursor = conn.cursor()
+        try:
+            cursor = conn.cursor()
 
-        # Build schema
-        cursor.execute(
-            """
-            CREATE TABLE metadata (
-                key TEXT PRIMARY KEY,
-                value TEXT NOT NULL
-            );
-        """
-        )
-        cursor.execute(
-            """
-            CREATE TABLE accounts (
-                id TEXT PRIMARY KEY,
-                email_address TEXT NOT NULL,
-                status TEXT NOT NULL,
-                provider TEXT NOT NULL
-            );
-        """
-        )
-        cursor.execute(
-            """
-            CREATE TABLE threads (
-                id TEXT PRIMARY KEY,
-                account_id TEXT NOT NULL,
-                gmail_thread_id TEXT NOT NULL,
-                subject_normalized TEXT,
-                last_message_at TEXT
-            );
-        """
-        )
-        cursor.execute(
-            """
-            CREATE TABLE emails (
-                id TEXT PRIMARY KEY,
-                account_id TEXT NOT NULL,
-                thread_id TEXT NOT NULL,
-                gmail_message_id TEXT NOT NULL,
-                internal_date TEXT NOT NULL,
-                from_address TEXT NOT NULL,
-                subject TEXT,
-                snippet TEXT,
-                body_text TEXT,
-                content_hash TEXT
-            );
-        """
-        )
-        cursor.execute(
-            """
-            CREATE TABLE action_items (
-                id TEXT PRIMARY KEY,
-                account_id TEXT NOT NULL,
-                title TEXT NOT NULL,
-                due_at TEXT,
-                due_date_evidence TEXT,
-                status TEXT NOT NULL,
-                confidence REAL
-            );
-        """
-        )
-
-        total_records = 0
-
-        # Query & Export accounts
-        profile_id = profile_id or settings.local_profile_id
-        acct_query = select(GmailAccount).where(
-            GmailAccount.status != "deleted", GmailAccount.profile_id == profile_id
-        )
-        if account_id:
-            acct_query = acct_query.where(GmailAccount.id == account_id)
-        acct_res = await session.execute(acct_query)
-        accounts = acct_res.scalars().all()
-
-        for a in accounts:
+            # Build schema
             cursor.execute(
-                "INSERT INTO accounts VALUES (?, ?, ?, ?)",
-                (str(a.id), a.email_address, a.status, a.provider),
+                """
+                CREATE TABLE metadata (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                );
+            """
             )
-            total_records += 1
-
-        # Query & Export threads
-        owned_account_ids = select(GmailAccount.id).where(GmailAccount.profile_id == profile_id)
-        thread_query = select(EmailThread).where(
-            EmailThread.gmail_account_id.in_(owned_account_ids)
-        )
-        if account_id:
-            thread_query = thread_query.where(EmailThread.gmail_account_id == account_id)
-        thread_res = await session.execute(thread_query)
-        threads = thread_res.scalars().all()
-        for t in threads:
             cursor.execute(
-                "INSERT INTO threads VALUES (?, ?, ?, ?, ?)",
-                (
-                    str(t.id),
-                    str(t.gmail_account_id),
-                    t.gmail_thread_id,
-                    t.subject_normalized,
-                    t.last_message_at.isoformat() if t.last_message_at else None,
-                ),
+                """
+                CREATE TABLE accounts (
+                    id TEXT PRIMARY KEY,
+                    email_address TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    provider TEXT NOT NULL
+                );
+            """
             )
-            total_records += 1
-
-        # Query & Export emails
-        email_query = select(Email).where(Email.gmail_account_id.in_(owned_account_ids))
-        if account_id:
-            email_query = email_query.where(Email.gmail_account_id == account_id)
-        email_res = await session.execute(email_query)
-        emails = email_res.scalars().all()
-        for e in emails:
             cursor.execute(
-                "INSERT INTO emails VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    str(e.id),
-                    str(e.gmail_account_id),
-                    str(e.thread_id),
-                    e.gmail_message_id,
-                    e.internal_date.isoformat() if e.internal_date else None,
-                    e.from_address,
-                    e.subject,
-                    e.snippet,
-                    e.body_text,
-                    e.content_hash,
-                ),
+                """
+                CREATE TABLE threads (
+                    id TEXT PRIMARY KEY,
+                    account_id TEXT NOT NULL,
+                    gmail_thread_id TEXT NOT NULL,
+                    subject_normalized TEXT,
+                    last_message_at TEXT
+                );
+            """
             )
-            total_records += 1
-
-        # Query & Export tasks
-        task_query = select(ActionItem).where(ActionItem.gmail_account_id.in_(owned_account_ids))
-        if account_id:
-            task_query = task_query.where(ActionItem.gmail_account_id == account_id)
-        task_res = await session.execute(task_query)
-        tasks = task_res.scalars().all()
-        for tk in tasks:
             cursor.execute(
-                "INSERT INTO action_items VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (
-                    str(tk.id),
-                    str(tk.gmail_account_id),
-                    tk.title,
-                    tk.due_at.isoformat() if tk.due_at else None,
-                    tk.due_date_evidence,
-                    tk.status,
-                    tk.confidence,
-                ),
+                """
+                CREATE TABLE emails (
+                    id TEXT PRIMARY KEY,
+                    account_id TEXT NOT NULL,
+                    thread_id TEXT NOT NULL,
+                    gmail_message_id TEXT NOT NULL,
+                    internal_date TEXT NOT NULL,
+                    from_address TEXT NOT NULL,
+                    subject TEXT,
+                    snippet TEXT,
+                    body_text TEXT,
+                    content_hash TEXT
+                );
+            """
             )
-            total_records += 1
+            cursor.execute(
+                """
+                CREATE TABLE action_items (
+                    id TEXT PRIMARY KEY,
+                    account_id TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    due_at TEXT,
+                    due_date_evidence TEXT,
+                    status TEXT NOT NULL,
+                    confidence REAL
+                );
+            """
+            )
 
-        # Write metadata
-        now_iso = datetime.now(UTC).isoformat()
-        cursor.execute("INSERT INTO metadata VALUES (?, ?)", ("export_version", "1.0.0"))
-        cursor.execute("INSERT INTO metadata VALUES (?, ?)", ("created_at", now_iso))
-        cursor.execute("INSERT INTO metadata VALUES (?, ?)", ("total_records", str(total_records)))
+            total_records = 0
 
-        conn.commit()
-        conn.close()
+            # Query & Export accounts
+            profile_id = profile_id or settings.local_profile_id
+            acct_query = select(GmailAccount).where(
+                GmailAccount.status != "deleted", GmailAccount.profile_id == profile_id
+            )
+            if account_id:
+                acct_query = acct_query.where(GmailAccount.id == account_id)
+            acct_res = await session.execute(acct_query)
+            accounts = acct_res.scalars().all()
+
+            for a in accounts:
+                cursor.execute(
+                    "INSERT INTO accounts VALUES (?, ?, ?, ?)",
+                    (str(a.id), a.email_address, a.status, a.provider),
+                )
+                total_records += 1
+
+            # Query & Export threads
+            owned_account_ids = select(GmailAccount.id).where(GmailAccount.profile_id == profile_id)
+            thread_query = select(EmailThread).where(
+                EmailThread.gmail_account_id.in_(owned_account_ids)
+            )
+            if account_id:
+                thread_query = thread_query.where(EmailThread.gmail_account_id == account_id)
+            thread_res = await session.execute(thread_query)
+            threads = thread_res.scalars().all()
+            for t in threads:
+                cursor.execute(
+                    "INSERT INTO threads VALUES (?, ?, ?, ?, ?)",
+                    (
+                        str(t.id),
+                        str(t.gmail_account_id),
+                        t.gmail_thread_id,
+                        t.subject_normalized,
+                        t.last_message_at.isoformat() if t.last_message_at else None,
+                    ),
+                )
+                total_records += 1
+
+            # Query & Export emails
+            email_query = select(Email).where(Email.gmail_account_id.in_(owned_account_ids))
+            if account_id:
+                email_query = email_query.where(Email.gmail_account_id == account_id)
+            email_res = await session.execute(email_query)
+            emails = email_res.scalars().all()
+            for e in emails:
+                cursor.execute(
+                    "INSERT INTO emails VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        str(e.id),
+                        str(e.gmail_account_id),
+                        str(e.thread_id),
+                        e.gmail_message_id,
+                        e.internal_date.isoformat() if e.internal_date else None,
+                        e.from_address,
+                        e.subject,
+                        e.snippet,
+                        e.body_text,
+                        e.content_hash,
+                    ),
+                )
+                total_records += 1
+
+            # Query & Export tasks
+            task_query = select(ActionItem).where(ActionItem.gmail_account_id.in_(owned_account_ids))
+            if account_id:
+                task_query = task_query.where(ActionItem.gmail_account_id == account_id)
+            task_res = await session.execute(task_query)
+            tasks = task_res.scalars().all()
+            for tk in tasks:
+                cursor.execute(
+                    "INSERT INTO action_items VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        str(tk.id),
+                        str(tk.gmail_account_id),
+                        tk.title,
+                        tk.due_at.isoformat() if tk.due_at else None,
+                        tk.due_date_evidence,
+                        tk.status,
+                        tk.confidence,
+                    ),
+                )
+                total_records += 1
+
+            # Write metadata
+            now_iso = datetime.now(UTC).isoformat()
+            cursor.execute("INSERT INTO metadata VALUES (?, ?)", ("export_version", "1.0.0"))
+            cursor.execute("INSERT INTO metadata VALUES (?, ?)", ("created_at", now_iso))
+            cursor.execute("INSERT INTO metadata VALUES (?, ?)", ("total_records", str(total_records)))
+
+            conn.commit()
+        finally:
+            conn.close()
 
         file_size = output_path.stat().st_size
         sha256 = compute_file_sha256(output_path)
         backup_id = f"sqlite_{uuid.uuid4().hex[:12]}"
 
         # Write companion manifest JSON
+        from backend.app.db.session import is_postgres
+        loss_warning = (
+            "Portable export: does not include internal OAuth credentials or private encryption keys."
+        )
+        if is_postgres():
+            loss_warning += " Does not include raw pgvector embeddings."
+
         meta = BackupMetadata(
             backup_id=backup_id,
             backup_type="sqlite_export",
@@ -249,10 +258,7 @@ class SQLiteExportService:
             sha256_checksum=sha256,
             schema_version="1.0.0",
             total_records=total_records,
-            data_loss_warning=(
-                "Secondary export: does not include raw pgvector embeddings "
-                "or internal OAuth credentials."
-            ),
+            data_loss_warning=loss_warning,
         )
 
         with open(manifest_path, "w", encoding="utf-8") as f:
@@ -295,8 +301,8 @@ class RestorePreflightService:
                 status_code=400,
             )
 
+        conn = sqlite3.connect(str(backup_file))
         try:
-            conn = sqlite3.connect(str(backup_file))
             cursor = conn.cursor()
             cursor.execute("SELECT name FROM sqlite_master WHERE type='table'")
             tables = [row[0] for row in cursor.fetchall()]
@@ -306,12 +312,12 @@ class RestorePreflightService:
                 if t in tables:
                     cursor.execute(f"SELECT COUNT(*) FROM {t}")
                     counts[t] = cursor.fetchone()[0]
-
-            conn.close()
         except Exception as e:
             raise AppError(
                 "CORRUPT_BACKUP_FILE", f"Cannot read SQLite tables: {e}", status_code=400
             ) from e
+        finally:
+            conn.close()
 
         return {
             "file_path": str(backup_file),

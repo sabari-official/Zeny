@@ -99,6 +99,14 @@ export interface ProcessingJobItem {
   safe_error_message?: string;
 }
 
+export interface AssistantActionProposal {
+  id: string;
+  action_type: "create_task" | "draft_reply" | "search_mailbox";
+  title: string;
+  payload: Record<string, any>;
+  status?: "proposed" | "executed";
+}
+
 export interface AssistantMessageItem {
   id: string;
   role: "user" | "assistant" | "system";
@@ -113,8 +121,34 @@ export interface AssistantMessageItem {
   }>;
   uncertainty?: boolean;
   model?: string;
+  actions?: AssistantActionProposal[];
 }
 
 export type AssistantContextMode =
   | "selected_email"
   | "search_imported_emails";
+
+export interface ThreadMessageItem {
+  id: string;
+  gmail_account_id: string;
+  thread_id: string;
+  from_name: string | null;
+  from_address: string;
+  subject: string | null;
+  snippet: string | null;
+  internal_date: string;
+  is_unread: boolean;
+  is_starred: boolean;
+  provider_labels: string[];
+  body_text?: string | null;
+  body_html_sanitized?: string | null;
+  recipients?: Array<{ type: string; name: string | null; address: string }>;
+  attachments?: Array<{ id: string; filename: string; mime_type: string; size_bytes: number }>;
+}
+
+export interface ThreadResponse {
+  id: string;
+  gmail_thread_id: string;
+  subject_normalized: string | null;
+  messages: ThreadMessageItem[];
+}

@@ -2,6 +2,10 @@ import os
 from PIL import Image
 
 src_path = r"C:/Users/INFOFIX_COMPUTERS/.gemini/antigravity/brain/ea426500-8f90-4039-b7d5-9f38ccd62546/.user_uploaded/media_1794417609589_8f67d339.png"
+if not os.path.exists(src_path):
+    repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    src_path = os.path.join(repo_root, "assets", "branding", "Futuristic Zeny Mail Logo.png")
+
 im = Image.open(src_path)
 
 # 1. Full logo (cropped to non-empty bounding box)

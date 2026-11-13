@@ -5,15 +5,15 @@ and reply suggestions using local Ollama inference or Google Gemini.
 """
 
 import json
-import logging
 import re
 from typing import Any
 
 from backend.app.core.config import settings
+from backend.app.observability.logging import get_logger
 from backend.app.services.ai.gemini_adapter import GeminiCloudAdapter
 from backend.app.services.ai.ollama_adapter import OllamaService
 
-logger = logging.getLogger("zeny.ai.intelligence")
+logger = get_logger("zeny.ai.intelligence")
 
 CATEGORIZATION_PROMPT = """You are an intelligent email executive assistant.
 Analyze the email and produce a JSON response conforming strictly to the requested schema.
@@ -82,27 +82,72 @@ class EmailIntelligenceService:
                 logger.warning("ollama_intelligence_unavailable", error=str(e))
                 return cls._heuristic_fallback(subject, from_address, snippet, body_text)
 
-        # 2. Parse response JSON
+        # 2. Parse response JSON with resilient extraction
         try:
-            # Strip code fences if present
             cleaned = raw_response.strip()
             if cleaned.startswith("```"):
                 cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
                 cleaned = re.sub(r"\s*```$", "", cleaned)
-            parsed = json.loads(cleaned.strip())
+            
+            # Extract outermost JSON block if conversational preamble is present
+            json_match = re.search(r"\{.*\}", cleaned, re.DOTALL)
+            json_text = json_match.group(0) if json_match else cleaned
+            parsed = json.loads(json_text)
+
+            # Sanitize summary into a clean string (LLMs like Gemini often return a list of bullet points)
+            raw_summary = parsed.get("summary")
+            if isinstance(raw_summary, list):
+                summary = "\n• " + "\n• ".join(str(s).strip() for s in raw_summary if s)
+            elif isinstance(raw_summary, str):
+                summary = raw_summary.strip()
+            elif raw_summary is not None:
+                summary = str(raw_summary).strip()
+            else:
+                summary = snippet or ""
+
+            # Sanitize intent into a clean string under 255 chars
+            raw_intent = parsed.get("intent")
+            if isinstance(raw_intent, list):
+                intent = " ".join(str(s).strip() for s in raw_intent if s)
+            elif isinstance(raw_intent, str):
+                intent = raw_intent.strip()
+            elif raw_intent is not None:
+                intent = str(raw_intent).strip()
+            else:
+                intent = snippet or subject or "General message"
+            if len(intent) > 255:
+                intent = intent[:252] + "..."
+
+            # Sanitize category and subcategory
+            category = str(parsed.get("category", "personal_and_social")).strip()[:50]
+            subcategory = str(parsed.get("subcategory", "direct_correspondence")).strip()[:50]
+
+            # Sanitize priority
+            priority = str(parsed.get("priority", "normal")).strip().lower()
+            if priority not in ("low", "normal", "high", "critical"):
+                priority = "normal"
+
+            # Sanitize suggested_replies (must be list of strings)
+            raw_replies = parsed.get("suggested_replies")
+            if isinstance(raw_replies, list):
+                suggested_replies = [str(r).strip() for r in raw_replies if r][:3]
+            else:
+                suggested_replies = [
+                    "Thank you for the update.",
+                    "I will review and get back to you.",
+                    "Acknowledged.",
+                ]
+
             return {
-                "category": parsed.get("category", "personal_and_social"),
-                "subcategory": parsed.get("subcategory", "direct_correspondence"),
-                "priority": parsed.get("priority", "normal"),
-                "intent": parsed.get("intent", snippet or subject or "General message"),
-                "summary": parsed.get("summary", snippet or ""),
+                "category": category,
+                "subcategory": subcategory,
+                "priority": priority,
+                "intent": intent,
+                "summary": summary,
                 "is_urgent": bool(parsed.get("is_urgent", False)),
                 "needs_reply_soon": bool(parsed.get("needs_reply_soon", False)),
                 "is_action_required": bool(parsed.get("is_action_required", False)),
-                "suggested_replies": parsed.get(
-                    "suggested_replies",
-                    ["Thank you for the update.", "I will review and get back to you.", "Acknowledged."],
-                ),
+                "suggested_replies": suggested_replies,
             }
         except Exception:
             return cls._heuristic_fallback(subject, from_address, snippet, body_text)

@@ -164,16 +164,35 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
     }
   };
 
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (isConfirmingSend) {
+          setIsConfirmingSend(false);
+        } else {
+          onClose();
+        }
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isConfirmingSend, onClose]);
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-150">
-      <div className="relative w-full max-w-2xl bg-white dark:bg-[#0F1422] rounded-2xl shadow-2xl border border-[#E0E2EC] dark:border-slate-800 flex flex-col max-h-[90vh] overflow-hidden">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={contextEmailId ? "Reply to Email" : "New Message"}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150"
+    >
+      <div className="relative w-full max-w-2xl bg-card rounded-2xl shadow-2xl border border-border flex flex-col max-h-[90vh] overflow-hidden">
         {/* Modal Header */}
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#E0E2EC] dark:border-slate-800 bg-[#F8FAFD] dark:bg-slate-900/60">
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-border bg-background/80">
           <div className="flex items-center gap-2">
-            <span className="font-bold text-sm text-[#1F1F1F] dark:text-slate-100">
+            <span className="font-bold text-sm text-foreground">
               {contextEmailId ? "Reply to Email" : "New Message"}
             </span>
-            <span className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-medium">
+            <span className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-medium border border-emerald-500/20">
               <ShieldCheck className="w-3 h-3" />
               <span>Direct Gmail API</span>
             </span>
@@ -181,8 +200,9 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-[#747775] dark:text-slate-400 hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
+            className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
             title="Close"
+            aria-label="Close modal"
           >
             <X className="w-4 h-4" />
           </button>
@@ -192,7 +212,7 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
         <div className="flex-1 overflow-y-auto p-5 space-y-3.5">
           {/* Error Banner */}
           {sendError && (
-            <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-900/60 text-red-800 dark:text-red-300 text-xs flex items-center gap-2">
+            <div className="p-3 rounded-xl bg-destructive/10 border border-destructive/20 text-destructive text-xs flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{sendError}</span>
             </div>
@@ -200,12 +220,12 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
 
           {/* Account From Selector */}
           <div className="flex items-center gap-3 text-xs">
-            <label className="w-14 font-semibold text-[#444746] dark:text-slate-400 shrink-0">From:</label>
+            <label className="w-14 font-semibold text-muted-foreground shrink-0">From:</label>
             {activeAccounts.length > 1 ? (
               <select
                 value={selectedAccountId}
                 onChange={(e) => setSelectedAccountId(e.target.value)}
-                className="flex-1 bg-white dark:bg-slate-800 border border-[#E0E2EC] dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-[#1F1F1F] dark:text-slate-200 focus:outline-hidden focus:border-[#0B57D0]"
+                className="flex-1 bg-background border border-border rounded-lg px-2.5 py-1.5 text-xs text-foreground focus:outline-hidden focus:border-primary"
               >
                 {activeAccounts.map((acc) => (
                   <option key={acc.id} value={acc.id}>
@@ -214,7 +234,7 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
                 ))}
               </select>
             ) : (
-              <span className="text-[#1F1F1F] dark:text-slate-200 font-medium">
+              <span className="text-foreground font-medium">
                 {currentAccount?.email_address || "No active account"}
               </span>
             )}
@@ -222,18 +242,18 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
 
           {/* To Field */}
           <div className="flex items-center gap-3 text-xs">
-            <label className="w-14 font-semibold text-[#444746] dark:text-slate-400 shrink-0">To:</label>
+            <label className="w-14 font-semibold text-muted-foreground shrink-0">To:</label>
             <input
               type="email"
               value={to}
               onChange={(e) => setTo(e.target.value)}
               placeholder="recipient@example.com"
-              className="flex-1 bg-transparent border-b border-[#E0E2EC] dark:border-slate-800 py-1 text-xs text-[#1F1F1F] dark:text-slate-100 placeholder-[#747775] dark:placeholder-slate-500 focus:outline-hidden focus:border-[#0B57D0]"
+              className="flex-1 bg-transparent border-b border-border py-1 text-xs text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:border-primary"
             />
             <button
               type="button"
               onClick={() => setShowCcBcc(!showCcBcc)}
-              className="text-[11px] text-[#0B57D0] dark:text-blue-400 font-medium hover:underline shrink-0"
+              className="text-[11px] text-primary font-medium hover:underline shrink-0"
             >
               {showCcBcc ? "Hide Cc/Bcc" : "Cc/Bcc"}
             </button>
@@ -241,25 +261,25 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
 
           {/* Cc / Bcc Fields */}
           {showCcBcc && (
-            <div className="space-y-2 pt-1 border-t border-[#F2F4F7] dark:border-slate-800">
+            <div className="space-y-2 pt-1 border-t border-border/50">
               <div className="flex items-center gap-3 text-xs">
-                <label className="w-14 font-semibold text-[#444746] dark:text-slate-400 shrink-0">Cc:</label>
+                <label className="w-14 font-semibold text-muted-foreground shrink-0">Cc:</label>
                 <input
                   type="email"
                   value={cc}
                   onChange={(e) => setCc(e.target.value)}
                   placeholder="cc@example.com"
-                  className="flex-1 bg-transparent border-b border-[#E0E2EC] dark:border-slate-800 py-1 text-xs text-[#1F1F1F] dark:text-slate-100 placeholder-[#747775] dark:placeholder-slate-500 focus:outline-hidden focus:border-[#0B57D0]"
+                  className="flex-1 bg-transparent border-b border-border py-1 text-xs text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:border-primary"
                 />
               </div>
               <div className="flex items-center gap-3 text-xs">
-                <label className="w-14 font-semibold text-[#444746] dark:text-slate-400 shrink-0">Bcc:</label>
+                <label className="w-14 font-semibold text-muted-foreground shrink-0">Bcc:</label>
                 <input
                   type="email"
                   value={bcc}
                   onChange={(e) => setBcc(e.target.value)}
                   placeholder="bcc@example.com"
-                  className="flex-1 bg-transparent border-b border-[#E0E2EC] dark:border-slate-800 py-1 text-xs text-[#1F1F1F] dark:text-slate-100 placeholder-[#747775] dark:placeholder-slate-500 focus:outline-hidden focus:border-[#0B57D0]"
+                  className="flex-1 bg-transparent border-b border-border py-1 text-xs text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:border-primary"
                 />
               </div>
             </div>
@@ -267,21 +287,21 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
 
           {/* Subject Field */}
           <div className="flex items-center gap-3 text-xs">
-            <label className="w-14 font-semibold text-[#444746] dark:text-slate-400 shrink-0">Subject:</label>
+            <label className="w-14 font-semibold text-muted-foreground shrink-0">Subject:</label>
             <input
               type="text"
               value={subject}
               onChange={(e) => setSubject(e.target.value)}
               placeholder="Subject line"
-              className="flex-1 bg-transparent border-b border-[#E0E2EC] dark:border-slate-800 py-1 text-xs font-semibold text-[#1F1F1F] dark:text-slate-100 placeholder-[#747775] dark:placeholder-slate-500 focus:outline-hidden focus:border-[#0B57D0]"
+              className="flex-1 bg-transparent border-b border-border py-1 text-xs font-semibold text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:border-primary"
             />
           </div>
 
           {/* AI Drafting & Polishing Suite */}
-          <div className="p-3 rounded-xl bg-gradient-to-r from-purple-50 to-blue-50 dark:from-purple-950/30 dark:to-blue-950/30 border border-purple-200/70 dark:border-purple-900/50 space-y-2">
+          <div className="p-3 rounded-xl bg-muted/40 border border-border space-y-2.5">
             <div className="flex items-center justify-between text-xs">
-              <span className="font-bold text-purple-900 dark:text-purple-300 flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
+              <span className="font-semibold text-foreground flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-primary" />
                 <span>AI Compose &amp; Polish Assistant</span>
               </span>
               <div className="flex items-center gap-1">
@@ -290,10 +310,10 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
                     key={t}
                     type="button"
                     onClick={() => setAiTone(t)}
-                    className={`text-[10px] px-2 py-0.5 rounded-full capitalize font-medium transition-colors ${
+                    className={`text-[10px] px-2 py-0.5 rounded-full capitalize font-medium transition-colors border ${
                       aiTone === t
-                        ? "bg-purple-600 text-white font-bold"
-                        : "bg-white/80 dark:bg-slate-800 text-[#444746] dark:text-slate-300 hover:bg-purple-100 dark:hover:bg-purple-950"
+                        ? "bg-primary text-primary-foreground border-primary font-bold"
+                        : "bg-background text-muted-foreground border-border hover:bg-accent hover:text-foreground"
                     }`}
                   >
                     {t}
@@ -309,13 +329,13 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
                 onChange={(e) => setAiPrompt(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && handleGenerateAiDraft()}
                 placeholder="Describe reply or intent (e.g., 'Confirm meeting at 3 PM and request agenda')"
-                className="flex-1 bg-white dark:bg-slate-800 border border-purple-200 dark:border-purple-900/60 rounded-lg px-3 py-1.5 text-xs text-[#1F1F1F] dark:text-slate-100 placeholder-[#747775] dark:placeholder-slate-400 focus:outline-hidden focus:border-purple-500"
+                className="flex-1 bg-background border border-border rounded-lg px-3 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:border-primary"
               />
               <button
                 type="button"
                 onClick={handleGenerateAiDraft}
                 disabled={isGeneratingAi || !aiPrompt.trim()}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-700 disabled:opacity-50 text-white text-xs font-semibold shadow-2xs transition-colors shrink-0"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary hover:bg-primary/90 disabled:opacity-50 text-primary-foreground text-xs font-semibold shadow-xs transition-colors shrink-0"
               >
                 {isGeneratingAi ? (
                   <>
@@ -330,7 +350,7 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
                 )}
               </button>
             </div>
-            {aiError && <div className="text-[11px] text-red-600 dark:text-red-400">{aiError}</div>}
+            {aiError && <div className="text-[11px] text-destructive">{aiError}</div>}
           </div>
 
           {/* Email Body */}
@@ -340,17 +360,17 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
               onChange={(e) => setBody(e.target.value)}
               placeholder="Write your email here..."
               rows={10}
-              className="w-full bg-white dark:bg-slate-900/70 border border-[#E0E2EC] dark:border-slate-800 rounded-xl p-3 text-xs leading-relaxed text-[#1F1F1F] dark:text-slate-100 placeholder-[#747775] dark:placeholder-slate-500 focus:outline-hidden focus:border-[#0B57D0] resize-y"
+              className="w-full bg-background border border-border rounded-xl p-3 text-xs leading-relaxed text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:border-primary resize-y"
             />
           </div>
         </div>
 
         {/* Modal Footer */}
-        <div className="px-5 py-3 border-t border-[#E0E2EC] dark:border-slate-800 bg-[#F8FAFD] dark:bg-slate-900/60 flex items-center justify-between">
+        <div className="px-5 py-3 border-t border-border bg-background/80 flex items-center justify-between">
           <button
             type="button"
             onClick={onClose}
-            className="px-3.5 py-1.5 rounded-xl text-xs font-semibold text-[#444746] dark:text-slate-300 hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
+            className="px-3.5 py-1.5 rounded-xl text-xs font-semibold text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
           >
             Discard
           </button>
@@ -358,13 +378,13 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
           {isConfirmingSend ? (
             /* Explicit Confirmation Barrier */
             <div className="flex items-center gap-2">
-              <span className="text-xs text-amber-700 dark:text-amber-300 font-semibold">
+              <span className="text-xs text-amber-600 dark:text-amber-400 font-semibold">
                 Send to {to}?
               </span>
               <button
                 type="button"
                 onClick={() => setIsConfirmingSend(false)}
-                className="px-3 py-1.5 rounded-xl text-xs font-semibold text-[#444746] dark:text-slate-300 hover:bg-black/5 dark:hover:bg-white/5"
+                className="px-3 py-1.5 rounded-xl text-xs font-semibold text-muted-foreground hover:text-foreground hover:bg-accent"
               >
                 Cancel
               </button>
@@ -372,7 +392,7 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
                 type="button"
                 onClick={handleConfirmedSend}
                 disabled={isSending}
-                className="flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-green-700 hover:bg-green-800 text-white text-xs font-bold shadow-xs transition-colors"
+                className="flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition-colors"
               >
                 {isSending ? (
                   <>
@@ -391,7 +411,7 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
             <button
               type="button"
               onClick={handleInitiateSend}
-              className="flex items-center gap-2 px-4 py-2 rounded-xl bg-[#0B57D0] hover:bg-[#0842A0] text-white text-xs font-semibold shadow-xs transition-colors"
+              className="flex items-center gap-2 px-4 py-2 rounded-xl bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold shadow-xs transition-colors"
             >
               <Send className="w-3.5 h-3.5" />
               <span>Send Email</span>

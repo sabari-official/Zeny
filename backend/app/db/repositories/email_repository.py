@@ -50,17 +50,41 @@ class EmailRepository:
             matching_uuids: list[uuid.UUID] = []
             clean_q = re.sub(r"[^\w\s]", "", search_query.strip())
             if clean_q:
+                from backend.app.db.session import is_postgres, is_sqlite
+                words = [w for w in clean_q.split() if w]
                 try:
-                    match_expr = " AND ".join(f'"{word}"*' for word in clean_q.split() if word)
-                    fts_res = await self.session.execute(
-                        text("SELECT email_id FROM emails_fts WHERE emails_fts MATCH :match_expr LIMIT 200"),
-                        {"match_expr": match_expr},
-                    )
-                    for row in fts_res.fetchall():
-                        try:
-                            matching_uuids.append(uuid.UUID(str(row[0])))
-                        except Exception:
-                            pass
+                    if is_sqlite() and words:
+                        match_expr = " AND ".join(f'"{word}"*' for word in words)
+                        fts_res = await self.session.execute(
+                            text("SELECT email_id FROM emails_fts WHERE emails_fts MATCH :match_expr LIMIT 200"),
+                            {"match_expr": match_expr},
+                        )
+                        for row in fts_res.fetchall():
+                            try:
+                                matching_uuids.append(uuid.UUID(str(row[0])))
+                            except Exception:
+                                pass
+                    elif is_postgres() and words:
+                        fts_res = await self.session.execute(
+                            text(
+                                """
+                                SELECT id FROM emails 
+                                WHERE to_tsvector('english', 
+                                    coalesce(subject, '') || ' ' || 
+                                    coalesce(body_text, '') || ' ' || 
+                                    coalesce(from_name, '') || ' ' || 
+                                    coalesce(from_address, ''))
+                                      @@ plainto_tsquery('english', :match_expr)
+                                LIMIT 200
+                                """
+                            ),
+                            {"match_expr": clean_q},
+                        )
+                        for row in fts_res.fetchall():
+                            try:
+                                matching_uuids.append(uuid.UUID(str(row[0])))
+                            except Exception:
+                                pass
                 except Exception:
                     pass
 
@@ -92,13 +116,33 @@ class EmailRepository:
     async def get_thread_by_id(
         self,
         account_id: uuid.UUID,
-        thread_id: uuid.UUID,
+        thread_id: uuid.UUID | str,
     ) -> EmailThread:
         """Retrieves an email thread and its messages, verifying account ownership."""
+        is_uuid = False
+        parsed_uuid = None
+        if isinstance(thread_id, uuid.UUID):
+            parsed_uuid = thread_id
+            is_uuid = True
+        elif isinstance(thread_id, str):
+            try:
+                parsed_uuid = uuid.UUID(thread_id)
+                is_uuid = True
+            except ValueError:
+                is_uuid = False
+
+        if is_uuid and parsed_uuid:
+            condition = or_(EmailThread.id == parsed_uuid, EmailThread.gmail_thread_id == str(thread_id))
+        else:
+            condition = (EmailThread.gmail_thread_id == str(thread_id))
+
         query = (
             select(EmailThread)
-            .options(selectinload(EmailThread.messages).selectinload(Email.recipients))
-            .where(EmailThread.id == thread_id, EmailThread.gmail_account_id == account_id)
+            .options(
+                selectinload(EmailThread.messages).selectinload(Email.recipients),
+                selectinload(EmailThread.messages).selectinload(Email.attachments),
+            )
+            .where(condition, EmailThread.gmail_account_id == account_id)
         )
         result = await self.session.execute(query)
         thread = result.scalar_one_or_none()

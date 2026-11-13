@@ -1,3 +1,4 @@
+import asyncio
 import os
 
 from backend.app.core.config import settings
@@ -45,7 +46,7 @@ class GeminiCloudAdapter:
 
             full_prompt = "\n\n".join(contents)
 
-            # Non-blocking execution
+            # Execute synchronously in a worker thread to keep the asyncio event loop responsive
             from google.genai import types
 
             config = (
@@ -54,12 +55,32 @@ class GeminiCloudAdapter:
                 else None
             )
 
-            response = client.models.generate_content(
-                model=model,
-                contents=full_prompt,
-                config=config,
-            )
-            return str(response.text or "").strip()
+            def _call_gemini() -> str:
+                candidate_models = [model]
+                if "gemini-2.5-flash" in model or "gemini-1.5-flash" in model or "gemini-2.0-flash" in model:
+                    candidate_models = ["gemini-3.5-flash", "gemini-3.8-flash", "gemini-flash-latest", model]
+
+                last_err = None
+                for cand in candidate_models:
+                    try:
+                        resp = client.models.generate_content(
+                            model=cand,
+                            contents=full_prompt,
+                            config=config,
+                        )
+                        return str(resp.text or "").strip()
+                    except Exception as err:
+                        last_err = err
+                        err_msg = str(err).lower()
+                        if "404" in err_msg or "not_found" in err_msg or "503" in err_msg or "unavailable" in err_msg:
+                            logger.info("gemini_model_fallback_next", attempted=cand, error=str(err)[:100])
+                            continue
+                        raise err
+                if last_err:
+                    raise last_err
+                return ""
+
+            return await asyncio.to_thread(_call_gemini)
 
         except Exception as e:
             logger.error("gemini_inference_failed", error=str(e))

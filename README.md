@@ -55,7 +55,7 @@ This is not an MVP, sample, or prototype specification. Build the complete produ
 - `docs/19-glossary.md`
 - `requirements.txt` — backend Python dependency baseline; pin and validate versions during implementation.
 - `pyproject.toml` — Python project/tool configuration baseline.
-- `package.json.template` — frontend dependency baseline (rename to `package.json` when initializing the frontend).
+- `apps/desktop/package.json` — frontend dependency baseline and desktop scripts.
 - `schemas/` — example contract/schema artifacts.
 
 ### Manual setup

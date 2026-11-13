@@ -24,7 +24,7 @@ use tauri_plugin_shell::{
 };
 use uuid::Uuid;
 
-const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
+const MAX_RESPONSE_BYTES: usize = 10 * 1024 * 1024;
 const MAX_REQUEST_BYTES: usize = 1024 * 1024;
 const API_PREFIXES: &[&str] = &[
     "/api/v1/accounts",
@@ -33,6 +33,7 @@ const API_PREFIXES: &[&str] = &[
     "/api/v1/brain",
     "/api/v1/compose",
     "/api/v1/emails",
+    "/api/v1/health",
     "/api/v1/models",
     "/api/v1/system",
     "/api/v1/tasks",
@@ -388,6 +389,47 @@ fn serialize_request_body(body: &Value) -> Result<Vec<u8>, String> {
 }
 
 #[tauri::command]
+async fn download_attachment(
+    state: State<'_, AppState>,
+    endpoint: String,
+) -> Result<Vec<u8>, String> {
+    if !allowed_endpoint(&endpoint) {
+        return Err("This API operation is not available from the desktop UI.".to_owned());
+    }
+
+    let (base_url, session_secret) = {
+        let conn = state
+            .connection
+            .read()
+            .map_err(|_| "Sidecar lock poisoned.".to_owned())?;
+        (conn.base_url.clone(), conn.session_secret.clone())
+    };
+
+    let response = state
+        .client
+        .get(format!("{}{}", base_url, endpoint))
+        .header("X-Session-Token", &session_secret)
+        .send()
+        .await
+        .map_err(|_| "The local backend is unavailable.".to_owned())?;
+
+    if !response.status().is_success() {
+        return Err(format!("Download failed with status {}", response.status()));
+    }
+
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|_| "Could not read attachment payload.".to_owned())?;
+
+    if bytes.len() > MAX_RESPONSE_BYTES {
+        return Err("Attachment exceeded the allowed download size.".to_owned());
+    }
+
+    Ok(bytes.to_vec())
+}
+
+#[tauri::command]
 async fn api_request(
     state: State<'_, AppState>,
     endpoint: String,
@@ -469,6 +511,7 @@ mod tests {
 
     #[test]
     fn endpoint_allowlist_rejects_ambiguous_paths() {
+        assert!(allowed_endpoint("/api/v1/health"));
         assert!(allowed_endpoint(
             "/api/v1/emails?account_id=abc-123&limit=50"
         ));
@@ -476,6 +519,8 @@ mod tests {
         assert!(!allowed_endpoint("/api/v1/%2faccounts"));
         assert!(!allowed_endpoint("/api/v1/emails#fragment"));
         assert!(allowed_endpoint("/api/v1/emails?q=hello%2fworld+status"));
+        assert!(allowed_endpoint("/api/v1/emails?q=caf%C3%A9"));
+        assert!(allowed_endpoint("/api/v1/emails?q=hello%20world"));
         assert!(!allowed_endpoint("/api/v1/emails?q=hello%0d%0a"));
         assert!(!allowed_endpoint("/api/v1/emails?q=bad%2"));
     }
@@ -512,7 +557,7 @@ mod tests {
 
 fn valid_query(query: &str) -> bool {
     let bytes = query.as_bytes();
-    if bytes.is_empty() {
+    if bytes.is_empty() || query.contains("..") || query.contains('\\') || query.contains('#') {
         return false;
     }
 
@@ -533,7 +578,10 @@ fn valid_query(query: &str) -> bool {
                 return false;
             }
             index += 3;
-        } else if byte.is_ascii_alphanumeric() || b"-_.=&+@:,".contains(&byte) {
+        } else if byte < 0x20 || byte == 0x7f {
+            return false;
+        } else if byte.is_ascii_alphanumeric() || b"-_.=&+@:,~*!()$/; ".contains(&byte) || byte >= 0x80 {
+            // Allows standard URI query characters, spaces, and multi-byte UTF-8 sequences
             index += 1;
         } else {
             return false;
@@ -545,7 +593,7 @@ fn valid_query(query: &str) -> bool {
 fn main() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
-        .invoke_handler(tauri::generate_handler![api_request])
+        .invoke_handler(tauri::generate_handler![api_request, download_attachment])
         .setup(|app| {
             let state = tauri::async_runtime::block_on(start_sidecar(app.handle()))?;
             app.manage(state);

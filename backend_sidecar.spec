@@ -43,6 +43,8 @@ hiddenimports = [
     'backend.app.api.v1.backups',
     'backend.app.api.v1.brain',
     'backend.app.api.v1.compose',
+    'backend.app.services.ai.enrichment_worker',
+    'backend.app.services.ai.briefing_service',
 ]
 
 datas = collect_data_files('bleach')
@@ -77,7 +79,7 @@ exe = EXE(
     bootloader_ignore_signals=False,
     strip=False,
     upx=True,
-    console=True,
+    console=False,
     disable_windowed_traceback=False,
     argv_emulation=False,
     target_arch=None,

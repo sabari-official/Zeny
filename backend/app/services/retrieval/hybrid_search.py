@@ -2,10 +2,14 @@ import re
 import uuid
 from dataclasses import dataclass
 
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.db.session import is_postgres, is_sqlite
 from backend.app.models.email import Email
+from backend.app.observability.logging import get_logger
+
+logger = get_logger("services.retrieval.hybrid_search")
 
 
 @dataclass
@@ -124,19 +128,69 @@ class HybridRetrievalService:
         terms = [t.strip() for t in cleaned.split() if len(t.strip()) >= 2]
 
         fts_rrf_scores: dict[str, float] = {}
+        vector_scores: dict[str, float] = {}
         if terms:
             try:
-                from sqlalchemy import text
-                match_expr = " OR ".join(f'"{t}"*' for t in terms)
-                fts_query = text(
-                    "SELECT email_id FROM emails_fts WHERE emails_fts MATCH :expr LIMIT 50"
-                )
-                fts_res = await session.execute(fts_query, {"expr": match_expr})
-                for rank_idx, row in enumerate(fts_res.fetchall()):
-                    # Reciprocal Rank Fusion (RRF) score: 1 / (60 + rank)
-                    fts_rrf_scores[str(row[0])] = 1.0 / (60.0 + rank_idx)
-            except Exception:
-                pass
+                if is_sqlite():
+                    match_expr = " OR ".join(f'"{t}"*' for t in terms)
+                    fts_query = text(
+                        "SELECT email_id FROM emails_fts WHERE emails_fts MATCH :expr LIMIT 50"
+                    )
+                    fts_res = await session.execute(fts_query, {"expr": match_expr})
+                    for rank_idx, row in enumerate(fts_res.fetchall()):
+                        fts_rrf_scores[str(row[0])] = 1.0 / (60.0 + rank_idx)
+                elif is_postgres():
+                    pg_query_str = " ".join(terms)
+                    fts_query = text(
+                        """
+                        SELECT id FROM emails 
+                        WHERE to_tsvector('english', 
+                            coalesce(subject, '') || ' ' || 
+                            coalesce(body_text, '') || ' ' || 
+                            coalesce(from_name, '') || ' ' || 
+                            coalesce(from_address, ''))
+                              @@ plainto_tsquery('english', :expr)
+                        LIMIT 50
+                        """
+                    )
+                    fts_res = await session.execute(fts_query, {"expr": pg_query_str})
+                    for rank_idx, row in enumerate(fts_res.fetchall()):
+                        fts_rrf_scores[str(row[0])] = 1.0 / (60.0 + rank_idx)
+            except Exception as fts_err:
+                logger.warning("hybrid_search_fts_error", error=str(fts_err))
+
+            # Query vector embeddings if available in DB
+            if len(query_text.strip()) >= 3:
+                try:
+                    import math
+                    from backend.app.core.config import settings
+                    from backend.app.models.ai import EmailEmbedding
+                    from backend.app.services.ai.ollama_adapter import OllamaService
+
+                    if await OllamaService.check_reachability(settings.ollama_base_url):
+                        q_vec = await OllamaService.generate_embedding(
+                            text=query_text.strip(),
+                            model=settings.ollama_embedding_model,
+                            base_url=settings.ollama_base_url,
+                        )
+                        if q_vec:
+                            q_norm = math.sqrt(sum(x * x for x in q_vec)) or 1.0
+                            emb_stmt = select(EmailEmbedding).where(
+                                EmailEmbedding.gmail_account_id.in_(account_ids)
+                            )
+                            if email_ids:
+                                emb_stmt = emb_stmt.where(EmailEmbedding.email_id.in_(email_ids))
+                            emb_res = await session.execute(emb_stmt)
+                            for emb in emb_res.scalars().all():
+                                doc_vec = emb.embedding_data
+                                if doc_vec and isinstance(doc_vec, list) and len(doc_vec) == len(q_vec):
+                                    dot = sum(a * b for a, b in zip(q_vec, doc_vec))
+                                    doc_norm = math.sqrt(sum(x * x for x in doc_vec)) or 1.0
+                                    cos_sim = dot / (q_norm * doc_norm)
+                                    if cos_sim > 0.35:
+                                        vector_scores[str(emb.email_id)] = cos_sim
+                except Exception as emb_err:
+                    logger.debug("vector_similarity_lookup_skipped", error=str(emb_err))
 
             lexical_filters = []
             for t in terms:
@@ -164,7 +218,8 @@ class HybridRetrievalService:
 
             base_score = calculate_relevance_score(subject, from_name, from_addr, body, terms)
             fts_boost = fts_rrf_scores.get(str(e.id), 0.0) * 120.0
-            score = round(base_score + fts_boost, 2)
+            vec_boost = vector_scores.get(str(e.id), 0.0) * 15.0
+            score = round(base_score + fts_boost + vec_boost, 2)
             excerpt = extract_relevant_passage(body, terms)
 
             scored_results.append(
@@ -184,3 +239,57 @@ class HybridRetrievalService:
         # Rank by score descending, then by date descending
         scored_results.sort(key=lambda item: (item.score, item.internal_date), reverse=True)
         return scored_results[:limit]
+
+    @staticmethod
+    async def index_email_embeddings(
+        session: AsyncSession,
+        account_ids: list[uuid.UUID],
+        limit: int = 50,
+    ) -> int:
+        """Indexes un-embedded emails into EmailEmbedding vector store using Ollama."""
+        from backend.app.core.config import settings
+        from backend.app.models.ai import EmailEmbedding
+        from backend.app.services.ai.ollama_adapter import OllamaService
+
+        if not await OllamaService.check_reachability(settings.ollama_base_url):
+            return 0
+
+        # Find emails without embeddings
+        indexed_subq = select(EmailEmbedding.email_id).where(
+            EmailEmbedding.gmail_account_id.in_(account_ids)
+        )
+        unindexed_stmt = (
+            select(Email)
+            .where(
+                Email.gmail_account_id.in_(account_ids),
+                Email.id.not_in(indexed_subq),
+            )
+            .limit(limit)
+        )
+        emails_to_index = (await session.execute(unindexed_stmt)).scalars().all()
+        indexed_count = 0
+        for email in emails_to_index:
+            text_to_embed = f"Subject: {email.subject or ''}\n\n{(email.body_text or email.snippet or '')[:1000]}"
+            try:
+                vec = await OllamaService.generate_embedding(
+                    text=text_to_embed,
+                    model=settings.ollama_embedding_model,
+                    base_url=settings.ollama_base_url,
+                )
+                if vec:
+                    emb = EmailEmbedding(
+                        gmail_account_id=email.gmail_account_id,
+                        email_id=email.id,
+                        model_id=settings.ollama_embedding_model,
+                        dimensions=len(vec),
+                        embedding_data=vec,
+                        content_hash=email.content_hash or "v1",
+                    )
+                    session.add(emb)
+                    indexed_count += 1
+            except Exception:
+                break
+
+        if indexed_count > 0:
+            await session.commit()
+        return indexed_count

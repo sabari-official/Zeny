@@ -108,7 +108,7 @@ export function classifyEmail(email: {
       is_action_required: false,
       is_spam_or_suspicious: true,
       risk_warning: "Mismatched or suspicious sender domain. External links blocked.",
-      confidence: 0.95,
+      confidence: 0.65,
       evidence_quote: email.subject || "Flagged by security heuristic",
     };
   }
@@ -174,7 +174,7 @@ export function classifyEmail(email: {
       is_action_required: isActionReq,
       is_spam_or_suspicious: false,
       deadline: isUrgent ? "Within 24-48 Hours" : undefined,
-      confidence: 0.94,
+      confidence: 0.65,
       evidence_quote: email.subject || "Identified career communication",
     };
   }
@@ -202,7 +202,7 @@ export function classifyEmail(email: {
       needs_reply_soon: false,
       is_action_required: isActionReq,
       is_spam_or_suspicious: false,
-      confidence: 0.92,
+      confidence: 0.65,
       evidence_quote: email.subject || "Educational content",
     };
   }
@@ -235,7 +235,7 @@ export function classifyEmail(email: {
       needs_reply_soon: needsReplySoon,
       is_action_required: isActionReq,
       is_spam_or_suspicious: false,
-      confidence: 0.95,
+      confidence: 0.65,
       evidence_quote: email.snippet || email.subject || "Developer activity",
     };
   }
@@ -261,7 +261,7 @@ export function classifyEmail(email: {
       needs_reply_soon: false,
       is_action_required: true,
       is_spam_or_suspicious: false,
-      confidence: 0.98,
+      confidence: 0.65,
       evidence_quote: email.subject || "Security notice",
     };
   }
@@ -286,7 +286,7 @@ export function classifyEmail(email: {
       needs_reply_soon: false,
       is_action_required: isActionReq,
       is_spam_or_suspicious: false,
-      confidence: 0.93,
+      confidence: 0.65,
       evidence_quote: email.subject || "Financial statement",
     };
   }
@@ -313,7 +313,7 @@ export function classifyEmail(email: {
       needs_reply_soon: false,
       is_action_required: false,
       is_spam_or_suspicious: false,
-      confidence: 0.9,
+      confidence: 0.65,
       evidence_quote: email.subject || "Commerce message",
     };
   }
@@ -335,7 +335,7 @@ export function classifyEmail(email: {
     needs_reply_soon: needsReplySoon,
     is_action_required: false,
     is_spam_or_suspicious: false,
-    confidence: 0.88,
+    confidence: 0.65,
     evidence_quote: email.subject || "General correspondence",
   };
 }

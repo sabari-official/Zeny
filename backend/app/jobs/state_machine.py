@@ -102,5 +102,5 @@ async def reconcile_interrupted_jobs_on_startup(
     count = int(getattr(result, "rowcount", 0))
 
     if count > 0:
-        logger.warn("startup_reconciled_interrupted_jobs", count=count)
+        logger.warning("startup_reconciled_interrupted_jobs", count=count)
     return count

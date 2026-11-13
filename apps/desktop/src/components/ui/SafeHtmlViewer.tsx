@@ -107,15 +107,15 @@ export const SafeHtmlViewer: React.FC<SafeHtmlViewerProps> = ({
     <div className={`flex flex-col gap-2 ${className}`}>
       {/* Mode Switcher toolbar if both HTML and text views are possible */}
       {hasHtml && (
-        <div className="flex items-center justify-between pb-2 border-b border-[#E0E2EC]/60 dark:border-slate-800 select-none text-xs">
-          <div className="flex items-center gap-1 bg-[#F2F4F7] dark:bg-slate-800 p-0.5 rounded-xl border border-[#E0E2EC] dark:border-slate-700">
+        <div className="flex items-center justify-between pb-2 border-b border-border select-none text-xs">
+          <div className="flex items-center gap-1 bg-muted p-0.5 rounded-xl border border-border">
             <button
               type="button"
               onClick={() => setViewMode("formatted")}
               className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-medium transition-colors ${
                 viewMode === "formatted"
-                  ? "bg-white dark:bg-slate-900 text-[#0B57D0] dark:text-blue-400 shadow-2xs"
-                  : "text-[#5F6368] dark:text-slate-400 hover:text-[#1F1F1F] dark:hover:text-slate-200"
+                  ? "bg-card text-primary shadow-2xs font-semibold"
+                  : "text-muted-foreground hover:text-foreground"
               }`}
               title="View formatted HTML message inside sandboxed frame"
             >
@@ -127,8 +127,8 @@ export const SafeHtmlViewer: React.FC<SafeHtmlViewerProps> = ({
               onClick={() => setViewMode("plain")}
               className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-medium transition-colors ${
                 viewMode === "plain"
-                  ? "bg-white dark:bg-slate-900 text-[#0B57D0] dark:text-blue-400 shadow-2xs"
-                  : "text-[#5F6368] dark:text-slate-400 hover:text-[#1F1F1F] dark:hover:text-slate-200"
+                  ? "bg-card text-primary shadow-2xs font-semibold"
+                  : "text-muted-foreground hover:text-foreground"
               }`}
               title="View safe plain text only"
             >
@@ -137,7 +137,7 @@ export const SafeHtmlViewer: React.FC<SafeHtmlViewerProps> = ({
             </button>
           </div>
 
-          <span className="text-[11px] text-[#747775] dark:text-slate-400 font-mono">
+          <span className="text-[11px] text-muted-foreground font-mono">
             {viewMode === "formatted" ? "Sandbox: scripts & trackers blocked" : "Text mode: literal"}
           </span>
         </div>
@@ -145,9 +145,9 @@ export const SafeHtmlViewer: React.FC<SafeHtmlViewerProps> = ({
 
       {/* Remote image privacy opt-in notice */}
       {viewMode === "formatted" && hasRemoteImages && (
-        <div className="flex items-center justify-between px-3 py-1.5 bg-[#F8FAFD] dark:bg-slate-800/80 border border-[#D3E3FD] dark:border-slate-700 rounded-xl text-xs text-[#041E49] dark:text-slate-200">
+        <div className="flex items-center justify-between px-3 py-1.5 bg-muted border border-border rounded-xl text-xs text-foreground">
           <span className="flex items-center gap-1.5 font-medium">
-            <Shield className="w-3.5 h-3.5 text-[#0B57D0] dark:text-blue-400" />
+            <Shield className="w-3.5 h-3.5 text-primary" />
             {allowRemoteImages
               ? "Remote images enabled for this email."
               : "Remote images blocked to protect your privacy."}
@@ -155,7 +155,7 @@ export const SafeHtmlViewer: React.FC<SafeHtmlViewerProps> = ({
           <button
             type="button"
             onClick={() => setAllowRemoteImages(!allowRemoteImages)}
-            className="font-semibold text-[#0B57D0] dark:text-blue-400 hover:underline focus:outline-none"
+            className="font-semibold text-primary hover:underline focus:outline-none"
             data-testid="toggle-remote-images"
           >
             {allowRemoteImages ? "Block images" : "Load images"}
@@ -177,7 +177,7 @@ export const SafeHtmlViewer: React.FC<SafeHtmlViewerProps> = ({
         />
       ) : (
         <div
-          className="whitespace-pre-wrap break-words text-sm leading-relaxed text-[#1F1F1F] dark:text-slate-100"
+          className="whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground"
           data-testid="safe-email-text"
         >
           {fallbackText}

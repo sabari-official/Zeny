@@ -26,50 +26,50 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   onPreviousPage,
   onNextPage,
 }) => (
-  <div className="h-12 px-4 flex items-center justify-between bg-white dark:bg-[#0F1422] border-b border-[#E0E2EC] dark:border-slate-800 select-none text-[#444746] dark:text-slate-300 transition-colors duration-200">
+  <div className="h-12 px-4 flex items-center justify-between bg-card border-b border-border select-none text-muted-foreground transition-colors duration-200">
     <div className="flex items-center gap-3">
       <button
         type="button"
         onClick={onRefresh}
-        className="p-2 rounded-xl hover:bg-black/5 dark:hover:bg-white/10 text-[#444746] dark:text-slate-300 transition-colors"
+        className="p-2 rounded-xl hover:bg-accent text-muted-foreground hover:text-foreground transition-colors"
         title="Check for New Messages"
         aria-label="Refresh mail"
       >
-        <RotateCw className={`w-4 h-4 ${isRefreshing ? "animate-spin text-[#0B57D0] dark:text-blue-400" : ""}`} />
+        <RotateCw className={`w-4 h-4 ${isRefreshing ? "animate-spin text-primary" : ""}`} />
       </button>
 
-      <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E8F0FE] dark:bg-blue-950/60 border border-transparent dark:border-blue-900/50 px-2.5 py-1 text-[11px] font-medium text-[#174EA6] dark:text-blue-300">
+      <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 border border-primary/20 px-2.5 py-1 text-[11px] font-medium text-primary">
         <Eye className="h-3.5 w-3.5" /> Safe Read-Only
       </span>
 
       {onSortChange && (
-        <label className="flex items-center gap-1 bg-[#F8FAFD] dark:bg-slate-800/80 border border-[#E0E2EC] dark:border-slate-700/60 rounded-xl px-2.5 py-1 text-xs">
-          <ArrowUpDown className="w-3.5 h-3.5 text-[#747775] dark:text-slate-400" />
+        <label className="flex items-center gap-1 bg-muted/40 border border-border rounded-xl px-2.5 py-1 text-xs">
+          <ArrowUpDown className="w-3.5 h-3.5 text-muted-foreground" />
           <span className="sr-only">Sort messages</span>
           <select
             value={sortBy}
             onChange={(event) => onSortChange(event.target.value)}
-            className="bg-transparent text-xs text-[#1F1F1F] dark:text-slate-100 font-medium outline-none cursor-pointer"
+            className="bg-transparent text-xs text-foreground font-medium outline-none cursor-pointer"
           >
-            <option value="newest" className="dark:bg-slate-800 dark:text-slate-100">Newest First</option>
-            <option value="oldest" className="dark:bg-slate-800 dark:text-slate-100">Oldest First</option>
-            <option value="priority" className="dark:bg-slate-800 dark:text-slate-100">Highest Priority</option>
-            <option value="sender" className="dark:bg-slate-800 dark:text-slate-100">Sender (A-Z)</option>
+            <option value="newest" className="bg-card text-foreground">Newest First</option>
+            <option value="oldest" className="bg-card text-foreground">Oldest First</option>
+            <option value="priority" className="bg-card text-foreground">Highest Priority</option>
+            <option value="sender" className="bg-card text-foreground">Sender (A-Z)</option>
           </select>
         </label>
       )}
     </div>
 
-    <div className="flex items-center gap-2 text-xs text-[#444746] dark:text-slate-300 font-medium">
+    <div className="flex items-center gap-2 text-xs text-muted-foreground font-medium">
       <span>{totalCount.toLocaleString()} {totalCount === 1 ? "message" : "messages"}</span>
       {pageNumber !== undefined && (
         <>
-          <span className="text-[#747775] dark:text-slate-400">• Page {pageNumber}</span>
+          <span className="text-muted-foreground">• Page {pageNumber}</span>
           <button
             type="button"
             onClick={onPreviousPage}
             disabled={!hasPreviousPage}
-            className="rounded-xl p-1.5 hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+            className="rounded-xl p-1.5 hover:bg-accent hover:text-foreground disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
             aria-label="Previous message page"
             title="Previous page"
           >
@@ -79,7 +79,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             type="button"
             onClick={onNextPage}
             disabled={!hasNextPage}
-            className="rounded-xl p-1.5 hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+            className="rounded-xl p-1.5 hover:bg-accent hover:text-foreground disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
             aria-label="Next message page"
             title="Next page"
           >

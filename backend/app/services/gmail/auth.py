@@ -6,8 +6,9 @@ from cryptography.fernet import Fernet
 from backend.app.core.config import settings
 from backend.app.core.errors import AppError
 
-TOKEN_KEY_SERVICE = "gmail-ai-agent"
+TOKEN_KEY_SERVICE = "ZenyDesktopMailbox"
 TOKEN_KEY_USERNAME = "oauth-token-encryption-key"
+LEGACY_TOKEN_KEY_SERVICE = "gmail-ai-agent"
 
 
 def _get_fernet_key() -> bytes:
@@ -30,8 +31,16 @@ def _get_fernet_key() -> bytes:
 
         stored_key = keyring.get_password(TOKEN_KEY_SERVICE, TOKEN_KEY_USERNAME)
         if not stored_key:
-            stored_key = Fernet.generate_key().decode("ascii")
-            keyring.set_password(TOKEN_KEY_SERVICE, TOKEN_KEY_USERNAME, stored_key)
+            legacy_key = keyring.get_password(LEGACY_TOKEN_KEY_SERVICE, TOKEN_KEY_USERNAME)
+            if legacy_key:
+                stored_key = legacy_key
+                try:
+                    keyring.set_password(TOKEN_KEY_SERVICE, TOKEN_KEY_USERNAME, stored_key)
+                except Exception:
+                    pass
+            else:
+                stored_key = Fernet.generate_key().decode("ascii")
+                keyring.set_password(TOKEN_KEY_SERVICE, TOKEN_KEY_USERNAME, stored_key)
         # Validate the stored value now so a broken/edited credential fails closed.
         Fernet(stored_key.encode("ascii"))
         return stored_key.encode("ascii")

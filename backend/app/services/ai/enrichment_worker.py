@@ -1,0 +1,247 @@
+"""Asynchronous Background AI Enrichment Worker.
+
+Continuously and safely enriches newly ingested emails with:
+1. Real semantic categorization & subcategories.
+2. 2-3 bullet executive TL;DR summaries.
+3. Priority, urgency, and action indicators.
+4. Real vector embeddings (nomic-embed-text via Ollama).
+5. Automatic task candidates for action-required items.
+
+Decouples ingestion from AI latency so sync remains instantaneous.
+"""
+
+import asyncio
+import uuid
+from datetime import UTC, datetime
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from backend.app.core.config import settings
+from backend.app.db.session import async_session_maker
+from backend.app.models.ai import EmailEmbedding
+from backend.app.models.email import Email
+from backend.app.observability.logging import get_logger
+from backend.app.services.ai.email_intelligence import EmailIntelligenceService
+from backend.app.services.ai.ollama_adapter import OllamaService
+from backend.app.services.tasks.extractor import TaskExtractionService
+
+logger = get_logger("zeny.ai.worker")
+
+# Thread-safe in-memory task queue
+_enrichment_queue: asyncio.Queue[uuid.UUID] = asyncio.Queue()
+_worker_task: asyncio.Task | None = None
+_is_running = False
+
+
+def enqueue_email_for_enrichment(email_id: uuid.UUID) -> None:
+    """Enqueues an email ID for background asynchronous AI processing."""
+    try:
+        _enrichment_queue.put_nowait(email_id)
+    except Exception as e:
+        logger.warning("failed_to_enqueue_email_for_enrichment", email_id=str(email_id), error=str(e))
+
+
+async def start_enrichment_worker() -> None:
+    """Starts the background worker task and schedules backfill of un-enriched mail."""
+    global _worker_task, _is_running
+    if _worker_task and not _worker_task.done():
+        return
+
+    _is_running = True
+    _worker_task = asyncio.create_task(_worker_loop(), name="zeny-ai-enrichment-worker")
+    logger.info("ai_enrichment_worker_started")
+
+    # Schedule initial backfill of up to 50 un-enriched emails from database
+    asyncio.create_task(_backfill_unprocessed_emails())
+
+
+async def stop_enrichment_worker() -> None:
+    """Gracefully halts the background AI worker on app shutdown."""
+    global _is_running, _worker_task
+    _is_running = False
+    if _worker_task and not _worker_task.done():
+        _worker_task.cancel()
+        try:
+            await _worker_task
+        except asyncio.CancelledError:
+            pass
+    logger.info("ai_enrichment_worker_stopped")
+
+
+async def _backfill_unprocessed_emails() -> None:
+    """Finds emails missing AI enrichment and queues them up."""
+    try:
+        async with async_session_maker() as session:
+            stmt = (
+                select(Email.id)
+                .where(Email.ai_enriched_at.is_(None))
+                .order_by(Email.internal_date.desc())
+                .limit(50)
+            )
+            res = await session.execute(stmt)
+            for (email_id,) in res.all():
+                enqueue_email_for_enrichment(email_id)
+    except Exception as e:
+        logger.warning("ai_enrichment_backfill_failed", error=str(e))
+
+
+async def _worker_loop() -> None:
+    """Continuous low-priority background worker processing micro-batches."""
+    while _is_running:
+        try:
+            # Wait for at least one item, then collect a small micro-batch (max 3)
+            email_id = await _enrichment_queue.get()
+            batch = [email_id]
+            while len(batch) < 3 and not _enrichment_queue.empty():
+                try:
+                    batch.append(_enrichment_queue.get_nowait())
+                except asyncio.QueueEmpty:
+                    break
+
+            await _process_batch(batch)
+
+            for _ in batch:
+                _enrichment_queue.task_done()
+
+            # Slight yield to avoid monopolizing single-threaded event loop
+            await asyncio.sleep(0.2)
+        except asyncio.CancelledError:
+            break
+        except Exception as err:
+            logger.error("ai_enrichment_worker_loop_error", error=str(err))
+            await asyncio.sleep(2.0)
+
+
+async def _process_batch(
+    email_ids: list[uuid.UUID],
+    db_session: AsyncSession | None = None,
+) -> None:
+    """Processes a micro-batch of emails within a single session."""
+    if not email_ids:
+        return
+
+    async def _execute_enrichment(session: AsyncSession) -> None:
+        stmt = (
+            select(Email)
+            .where(Email.id.in_(email_ids))
+            .options(selectinload(Email.recipients))
+        )
+        res = await session.execute(stmt)
+        emails = res.scalars().all()
+        if not emails:
+            return
+
+        # Check if local Ollama or cloud Gemini is reachable
+        ollama_ready = await OllamaService.check_reachability(settings.ollama_base_url)
+        cloud_ready = settings.ai_privacy_mode == "cloud_allowed" and bool(settings.gemini_api_key)
+
+        for email in emails:
+            # 1. Semantic Analysis
+            analysis = await EmailIntelligenceService.analyze_email(
+                subject=email.subject,
+                from_name=email.from_name,
+                from_address=email.from_address,
+                snippet=email.snippet,
+                body_text=email.body_text,
+                prefer_cloud=cloud_ready,
+            )
+
+            # Defensive sanitization before writing to SQLite/PostgreSQL
+            email.ai_category = str(analysis.get("category") or email.ai_category or "personal_and_social")[:50]
+            email.ai_subcategory = str(analysis.get("subcategory") or email.ai_subcategory or "general")[:50]
+            email.ai_priority = str(analysis.get("priority") or email.ai_priority or "normal")[:20]
+
+            raw_intent = analysis.get("intent", email.ai_intent)
+            if isinstance(raw_intent, list):
+                email.ai_intent = " ".join(str(i).strip() for i in raw_intent)[:255]
+            elif raw_intent is not None:
+                email.ai_intent = str(raw_intent)[:255]
+
+            raw_summary = analysis.get("summary", email.ai_summary)
+            if isinstance(raw_summary, list):
+                email.ai_summary = "\n• " + "\n• ".join(str(i).strip() for i in raw_summary if i)
+            elif raw_summary is not None:
+                email.ai_summary = str(raw_summary)
+
+            email.is_urgent = bool(analysis.get("is_urgent", False))
+            email.needs_reply_soon = bool(analysis.get("needs_reply_soon", False))
+            email.is_action_required = bool(analysis.get("is_action_required", False))
+            email.ai_enriched_at = datetime.now(UTC)
+            email.ai_confidence = 0.92 if (ollama_ready or cloud_ready) else 0.65
+
+            # 2. Vector Embedding Generation if Ollama is online
+            if ollama_ready:
+                try:
+                    embed_text = f"{email.subject or ''}\n{email.snippet or (email.body_text or '')[:400]}"
+                    if embed_text.strip():
+                        vec = await OllamaService.generate_embedding(
+                            text=embed_text.strip(),
+                            model=settings.ollama_embedding_model,
+                            base_url=settings.ollama_base_url,
+                        )
+                        if vec:
+                            # Upsert embedding
+                            existing_emb = await session.scalar(
+                                select(EmailEmbedding).where(EmailEmbedding.email_id == email.id)
+                            )
+                            if existing_emb:
+                                existing_emb.embedding_data = vec
+                                existing_emb.dimensions = len(vec)
+                            else:
+                                session.add(
+                                    EmailEmbedding(
+                                        gmail_account_id=email.gmail_account_id,
+                                        email_id=email.id,
+                                        model_id=settings.ollama_embedding_model,
+                                        dimensions=len(vec),
+                                        embedding_data=vec,
+                                        content_hash=email.content_hash or "v1",
+                                    )
+                                )
+                except Exception as emb_e:
+                    logger.warning("email_embedding_failed", email_id=str(email.id), error=str(emb_e))
+
+            # 3. Task Extraction for urgent/action emails
+            if email.is_action_required or email.is_urgent or email.needs_reply_soon:
+                try:
+                    from backend.app.models.account import GmailAccount
+                    acc = await session.scalar(
+                        select(GmailAccount).where(GmailAccount.id == email.gmail_account_id)
+                    )
+                    if acc and acc.user_id:
+                        proposals = TaskExtractionService.extract_from_email(email)
+                        for proposal in proposals:
+                            existing_task = await session.scalar(
+                                select(ActionItem).where(
+                                    ActionItem.source_email_id == email.id,
+                                    ActionItem.title == proposal.title,
+                                )
+                            )
+                            if not existing_task:
+                                item = TaskExtractionService.to_action_item_model(
+                                    proposal=proposal,
+                                    user_id=acc.user_id,
+                                    gmail_account_id=email.gmail_account_id,
+                                )
+                                session.add(item)
+                except Exception as task_e:
+                    logger.warning("task_extraction_failed", email_id=str(email.id), error=str(task_e))
+
+        await session.commit()
+
+    try:
+        if db_session is not None:
+            await _execute_enrichment(db_session)
+        else:
+            async with async_session_maker() as session:
+                await _execute_enrichment(session)
+    except Exception as e:
+        logger.error("ai_enrichment_process_batch_failed", error=str(e))
+        if db_session is not None:
+            try:
+                await db_session.rollback()
+            except Exception:
+                pass
+

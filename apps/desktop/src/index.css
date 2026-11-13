@@ -34,6 +34,18 @@
     --card: 222 47% 10%;
     --card-foreground: 210 40% 98%;
   }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, Roboto, "Helvetica Neue", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    user-select: none;
+  }
+
+  input, textarea, [contenteditable="true"] {
+    user-select: text;
+  }
 }
 
 /* Custom Scrollbars */
@@ -67,5 +79,28 @@
 *:focus-visible {
   outline: 2px solid hsl(var(--ring));
   outline-offset: 2px;
+}
+
+/* Accessible Motion: Respect prefers-reduced-motion while preserving essential feedback */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.001s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001s !important;
+    scroll-behavior: auto !important;
+  }
+  .animate-spin {
+    animation: none !important;
+  }
+  .animate-in,
+  .slide-in-from-right,
+  .slide-in-from-left,
+  .fade-in {
+    animation: none !important;
+    transform: none !important;
+    opacity: 1 !important;
+  }
 }
 

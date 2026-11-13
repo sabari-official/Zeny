@@ -207,19 +207,12 @@ async def authorize_account_flow(
     await db.commit()
     await db.refresh(account)
 
-    # Immediately auto-sync emails upon account connection so messages show right away
-    synced_count = 0
-    try:
-        synced_count = await fetch_and_ingest_messages(db=db, account_id=account.id, max_results=100)
-    except Exception as sync_exc:
-        logger.warning("initial_auto_sync_after_auth_warning", error=str(sync_exc))
-
     return {
         "status": "authorized",
         "account_id": str(account.id),
         "email_address": account.email_address,
-        "synced_messages": synced_count,
-        "import_required": False,
+        "synced_messages": 0,
+        "import_required": True,
     }
 
 
@@ -368,25 +361,44 @@ async def fetch_and_ingest_messages(
 
         full_msgs = []
         if raw_msg_refs:
+            import time
+            import threading
             from concurrent.futures import ThreadPoolExecutor
 
-            def _fetch_single(ref_id: str) -> dict[str, Any] | None:
-                try:
-                    return (
-                        service.users()
-                        .messages()
-                        .get(userId="me", id=ref_id, format="full")
-                        .execute()
-                    )
-                except Exception as e:
-                    logger.warning(
-                        "fetch_single_msg_failed",
-                        msg_id=ref_id,
-                        error_type=type(e).__name__,
-                    )
-                    return None
+            thread_local = threading.local()
 
-            workers = min(15, max(4, len(raw_msg_refs)))
+            def get_thread_service():
+                if not hasattr(thread_local, "service"):
+                    thread_local.service = build("gmail", "v1", credentials=creds)
+                return thread_local.service
+
+            def _fetch_single(ref_id: str) -> dict[str, Any] | None:
+                delay = 0.5
+                thread_service = get_thread_service()
+                for attempt in range(4):
+                    try:
+                        return (
+                            thread_service.users()
+                            .messages()
+                            .get(userId="me", id=ref_id, format="full")
+                            .execute()
+                        )
+                    except Exception as e:
+                        err_str = str(e).lower()
+                        status_code = getattr(getattr(e, "resp", None), "status", None)
+                        if status_code in (429, 500, 503) or "rate limit" in err_str or "quota" in err_str:
+                            time.sleep(delay)
+                            delay *= 2
+                            continue
+                        logger.warning(
+                            "fetch_single_msg_failed",
+                            msg_id=ref_id,
+                            error_type=type(e).__name__,
+                        )
+                        return None
+                return None
+
+            workers = min(5, max(1, len(raw_msg_refs)))
             with ThreadPoolExecutor(max_workers=workers) as executor:
                 fetched_results = list(executor.map(_fetch_single, [r["id"] for r in raw_msg_refs if r.get("id")]))
                 full_msgs = [m for m in fetched_results if m is not None]
@@ -444,6 +456,20 @@ async def fetch_and_ingest_messages(
         recipients = [
             {"type": "to", "name": name, "address": addr} for name, addr in to_recipients if addr
         ]
+
+        cc_hdr = headers.get("cc", "")
+        if cc_hdr:
+            cc_recipients = getaddresses([cc_hdr])
+            recipients.extend(
+                [{"type": "cc", "name": name, "address": addr} for name, addr in cc_recipients if addr]
+            )
+
+        bcc_hdr = headers.get("bcc", "")
+        if bcc_hdr:
+            bcc_recipients = getaddresses([bcc_hdr])
+            recipients.extend(
+                [{"type": "bcc", "name": name, "address": addr} for name, addr in bcc_recipients if addr]
+            )
 
         # Parse text/HTML body & attachments
         parsed_payload = parse_gmail_payload(payload)

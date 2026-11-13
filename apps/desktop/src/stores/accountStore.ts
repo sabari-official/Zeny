@@ -16,3 +16,4 @@ export const useAccountStore = create<AccountState>((set) => ({
   setAccounts: (accounts) => set({ accounts }),
   setSelectedAccountId: (id) => set({ selectedAccountId: id }),
 }));
+

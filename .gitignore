@@ -8,6 +8,7 @@ secrets/
 *.pfx
 *.p12
 .aura_desktop_profile/
+.impeccable/config.local.json
 
 # Runtime data, databases, logs, and backups
 data/
@@ -34,9 +35,12 @@ src-tauri/binaries/*.exe
 build/
 dist/
 *.spec.bak
+*.tsbuildinfo
 
 # Editor and OS files
 .vscode/
 .idea/
+.gemini/
+.codex/
 .DS_Store
 Thumbs.db

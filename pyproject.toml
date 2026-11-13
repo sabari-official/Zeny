@@ -22,6 +22,7 @@ ignore = ["B008"]
 testpaths = ["backend/tests"]
 asyncio_mode = "auto"
 addopts = "-ra"
+pythonpath = ["."]
 
 [tool.mypy]
 python_version = "3.11"

@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.types import JSON
@@ -78,6 +78,8 @@ class Email(Base):
     is_urgent: Mapped[bool] = mapped_column(Boolean, default=False)
     needs_reply_soon: Mapped[bool] = mapped_column(Boolean, default=False)
     is_action_required: Mapped[bool] = mapped_column(Boolean, default=False)
+    ai_enriched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ai_confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
 
     # Relationships
     thread: Mapped[EmailThread] = relationship("EmailThread", back_populates="messages")

@@ -2,11 +2,11 @@
   "$schema": "https://schema.tauri.app/config/2",
   "build": {
     "beforeDevCommand": {
-      "script": "scripts\\build_tauri_sidecar.cmd && scripts\\run_desktop_dev.cmd",
+      "script": "scripts\\build_tauri_sidecar.cmd --if-needed && scripts\\run_desktop_dev.cmd",
       "cwd": ".."
     },
     "beforeBuildCommand": {
-      "script": "scripts\\build_tauri_sidecar.cmd && scripts\\build_desktop.cmd",
+      "script": "scripts\\build_tauri_sidecar.cmd --if-needed && scripts\\build_desktop.cmd",
       "cwd": ".."
     },
     "devUrl": "http://127.0.0.1:5173",
@@ -25,28 +25,38 @@
         "minWidth": 960,
         "minHeight": 600,
         "resizable": true,
-        "fullscreen": false
+        "fullscreen": false,
+        "decorations": true,
+        "shadow": true
       }
     ],
     "security": {
       "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' asset: http://asset.localhost data:; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; base-uri 'self'",
-      "capabilities": ["default"]
+      "capabilities": [
+        "default"
+      ]
     }
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
+    "targets": [
+      "nsis"
+    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.ico"
     ],
-    "externalBin": ["binaries/aura_backend"],
+    "externalBin": [
+      "binaries/aura_backend"
+    ],
     "windows": {
       "nsis": {
         "displayLanguageSelector": false,
-        "languages": ["English"]
+        "languages": [
+          "English"
+        ]
       },
       "webviewInstallMode": {
         "type": "downloadBootstrapper"

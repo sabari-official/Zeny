@@ -1,3 +1,5 @@
+import tempfile
+from pathlib import Path
 from collections.abc import AsyncGenerator
 
 import pytest
@@ -10,10 +12,11 @@ from backend.app.main import app
 from backend.app.models.account import LocalProfile
 from backend.app.models.base import Base
 
-# Set test environment
+# Set test environment with isolated temp app_data_dir so production ./data is protected
 settings.app_env = "test"
 settings.ai_privacy_mode = "local_only"
 settings.google_oauth_client_config_path = None
+settings.app_data_dir = Path(tempfile.mkdtemp(prefix="zeny_test_data_"))
 
 # Dedicated async SQLite in-memory test database
 test_engine = create_async_engine(

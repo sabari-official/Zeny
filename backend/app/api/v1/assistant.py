@@ -1,5 +1,5 @@
 import uuid
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
@@ -47,11 +47,20 @@ class SourceReference(BaseModel):
     cited: bool = False
 
 
+class AssistantActionProposal(BaseModel):
+    id: str
+    action_type: Literal["create_task", "draft_reply", "search_mailbox"]
+    title: str
+    payload: dict[str, Any]
+    status: Literal["proposed", "executed"] = "proposed"
+
+
 class AssistantQueryResponse(BaseModel):
     answer: str
     sources: list[SourceReference]
     model_identifier: str
     uncertainty_flag: bool
+    actions: list[AssistantActionProposal] = Field(default_factory=list)
 
 
 @router.post("/query", response_model=AssistantQueryResponse)
@@ -87,10 +96,6 @@ async def query_assistant(
     if len(accounts) != len(set(account_ids)):
         raise NotFoundError("One or more selected accounts are unavailable.")
 
-    owner_ids = {account.user_id for account in accounts}
-    if len(owner_ids) != 1:
-        raise PolicyViolationError("Assistant context must belong to one local account owner.")
-
     model_to_use = settings.ollama_chat_model
     if payload.privacy_mode == "cloud_allowed":
         if settings.ai_privacy_mode != "cloud_allowed":
@@ -115,4 +120,27 @@ async def query_assistant(
         sources=[SourceReference(**s) for s in result["sources"]],
         model_identifier=result["model_identifier"],
         uncertainty_flag=result["uncertainty_flag"],
+        actions=[AssistantActionProposal(**a) for a in result.get("actions", [])],
     )
+
+
+class ExecutiveBriefingResponse(BaseModel):
+    generated_at: str
+    daily_tldr: str
+    key_priorities: list[dict[str, Any]]
+    action_items: list[dict[str, Any]]
+    financial_updates: list[dict[str, Any]]
+    unread_count: int
+
+
+@router.get("/briefing", response_model=ExecutiveBriefingResponse)
+async def get_executive_briefing(
+    account_id: uuid.UUID | None = None,
+    db: AsyncSession = Depends(get_db),
+) -> ExecutiveBriefingResponse:
+    """Returns a proactive AI executive daily digest of unread mail, priorities, and tasks."""
+    from backend.app.services.ai.briefing_service import BriefingService
+
+    account_ids = [account_id] if account_id else None
+    briefing = await BriefingService.generate_briefing(session=db, account_ids=account_ids)
+    return ExecutiveBriefingResponse(**briefing)

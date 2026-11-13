@@ -338,6 +338,24 @@ async def execute_brain_controller_action(
                 timestamp=now_iso,
             )
 
+    if cmd == "index_embeddings":
+        from backend.app.services.retrieval.hybrid_search import HybridRetrievalService
+        accts_res = await db.execute(
+            select(GmailAccount.id).where(
+                GmailAccount.profile_id == settings.local_profile_id,
+                GmailAccount.status == "active",
+            )
+        )
+        acct_ids = accts_res.scalars().all()
+        count = await HybridRetrievalService.index_email_embeddings(db, acct_ids, limit=100)
+        return ExecuteCommandResponse(
+            status="ok",
+            command=cmd,
+            message=f"Indexed {count} emails into local vector embedding store.",
+            timestamp=now_iso,
+            details={"indexed_count": count},
+        )
+
     if cmd == "reset_stale_jobs":
         from backend.app.jobs.state_machine import reconcile_interrupted_jobs_on_startup
 

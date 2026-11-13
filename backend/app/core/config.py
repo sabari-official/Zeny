@@ -39,6 +39,33 @@ def resolve_oauth_client_config_path() -> Path | None:
     return None
 
 
+def resolve_local_profile_id() -> uuid.UUID:
+    """Discovers and resolves the stable local profile identity."""
+    raw_env = os.getenv("LOCAL_PROFILE_ID")
+    if raw_env and raw_env.strip():
+        try:
+            return uuid.UUID(raw_env.strip())
+        except ValueError:
+            pass
+
+    candidate_paths = [
+        Path("./data/local-profile-id").resolve(),
+        Path.home() / "AppData" / "Roaming" / "com.santhosh.zeny" / "local-profile-id",
+        Path.home() / "AppData" / "Roaming" / "com.santhosh.gmailaiagent" / "local-profile-id",
+        Path.home() / "AppData" / "Roaming" / "Zeny" / "local-profile-id",
+    ]
+    for p in candidate_paths:
+        if p.exists() and p.is_file():
+            try:
+                val = p.read_text(encoding="utf-8").strip()
+                if val:
+                    return uuid.UUID(val)
+            except Exception:
+                pass
+
+    return uuid.UUID("eb180c01-2f7f-4c94-a0b5-aac4237b4677")
+
+
 class Settings(BaseSettings):
     """Application settings with strict defaults and environment variable support."""
 
@@ -70,7 +97,7 @@ class Settings(BaseSettings):
         default_factory=lambda: os.getenv("LOCAL_API_SESSION_SECRET") or secrets.token_urlsafe(32)
     )
     # Stable local owner identity supplied by the desktop shell at sidecar startup.
-    local_profile_id: uuid.UUID = Field(default_factory=uuid.uuid4)
+    local_profile_id: uuid.UUID = Field(default_factory=resolve_local_profile_id)
 
     # Database
     # Local-first zero-latency storage via SQLite WAL mode, or explicit DATABASE_URL if configured.

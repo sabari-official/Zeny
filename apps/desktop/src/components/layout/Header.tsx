@@ -11,6 +11,7 @@ import {
   Check,
   Sun,
   Moon,
+  Keyboard,
 } from "lucide-react";
 
 interface HeaderProps {
@@ -20,6 +21,7 @@ interface HeaderProps {
   onSelectFilter?: (filter: string) => void;
   onToggleSidebar?: () => void;
   onOpenSettings?: () => void;
+  onOpenShortcuts?: () => void;
   onToggleTasks?: () => void;
   onOpenAssistant?: () => void;
   onManualSync?: () => void;
@@ -36,6 +38,7 @@ export const Header: React.FC<HeaderProps> = ({
   onSelectFilter,
   onToggleSidebar,
   onOpenSettings,
+  onOpenShortcuts,
   onToggleTasks,
   onOpenAssistant,
   onManualSync,
@@ -87,13 +90,13 @@ export const Header: React.FC<HeaderProps> = ({
   const isCustomFilterActive = activeFilter !== "all";
 
   return (
-    <header className="h-16 px-4 flex items-center justify-between gap-4 bg-[#F8FAFD] dark:bg-[#0B0F19] border-b border-[#E0E2EC] dark:border-slate-800/80 select-none text-[#1F1F1F] dark:text-slate-100 transition-colors duration-200">
+    <header className="h-16 px-4 flex items-center justify-between gap-4 bg-background border-b border-border select-none text-foreground transition-colors duration-200">
       {/* Left: Navigation Toggle & Brand */}
       <div className="flex items-center gap-3 min-w-[240px] shrink-0">
         <button
           type="button"
           onClick={onToggleSidebar}
-          className="p-2 rounded-xl hover:bg-black/5 dark:hover:bg-white/10 text-[#444746] dark:text-slate-300 transition-colors"
+          className="p-2 rounded-xl hover:bg-accent text-muted-foreground hover:text-foreground transition-colors"
           title="Toggle navigation sidebar"
           aria-label="Toggle navigation drawer"
         >
@@ -109,14 +112,14 @@ export const Header: React.FC<HeaderProps> = ({
           />
           <div className="flex flex-col">
             <div className="flex items-center gap-1.5">
-              <span className="text-lg font-bold tracking-tight text-[#1F1F1F] dark:text-white font-sans">
+              <span className="text-lg font-bold tracking-tight text-foreground font-sans">
                 Zeny
               </span>
-              <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-[#E8F0FE] dark:bg-blue-950/80 text-[#0B57D0] dark:text-blue-400 font-semibold tracking-wider uppercase font-mono border border-blue-200 dark:border-blue-900/50">
+              <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-primary/10 text-primary font-semibold tracking-wider uppercase font-mono border border-primary/20">
                 AI
               </span>
             </div>
-            <span className="text-[10px] text-[#747775] dark:text-slate-400 font-medium -mt-0.5">
+            <span className="text-[10px] text-muted-foreground font-medium -mt-0.5">
               Smart Workspace
             </span>
           </div>
@@ -125,18 +128,19 @@ export const Header: React.FC<HeaderProps> = ({
 
       {/* Center: ONE Clean, Spacious Search Bar */}
       <div className="flex-1 max-w-2xl mx-auto flex items-center justify-center relative">
-        <div className="relative flex items-center w-full bg-[#EDF2FA] dark:bg-slate-800/70 hover:bg-[#E5EDF9] dark:hover:bg-slate-800 focus-within:bg-white dark:focus-within:bg-slate-900 focus-within:ring-2 focus-within:ring-[#0B57D0]/20 dark:focus-within:ring-blue-500/30 focus-within:border-[#0B57D0] dark:focus-within:border-blue-500 focus-within:shadow-md rounded-full px-4 py-2.5 transition-all border border-transparent dark:border-slate-700/50">
-          <Search className="w-4 h-4 text-[#444746] dark:text-slate-400 shrink-0 mr-3" />
+        <div className="relative flex items-center w-full bg-muted/40 hover:bg-muted/60 focus-within:bg-card focus-within:ring-2 focus-within:ring-primary/20 focus-within:border-primary focus-within:shadow-md rounded-full px-4 py-2.5 transition-all border border-border/80">
+          <Search className="w-4 h-4 text-muted-foreground shrink-0 mr-3" />
 
           {/* Active Filter Pill inside Search Bar if active */}
           {isCustomFilterActive && (
-            <div className="flex items-center gap-1 bg-[#E8F0FE] dark:bg-blue-950/80 text-[#0B57D0] dark:text-blue-300 text-[11px] font-semibold px-2 py-0.5 rounded-full mr-2 shrink-0 border border-[#D2E3FC] dark:border-blue-800">
+            <div className="flex items-center gap-1 bg-primary/10 text-primary text-[11px] font-semibold px-2 py-0.5 rounded-full mr-2 shrink-0 border border-primary/20">
               <span>{activeFilterObj?.label}</span>
               <button
                 type="button"
                 onClick={() => onSelectFilter?.("all")}
-                className="hover:text-[#B3261E] dark:hover:text-red-400 rounded-full"
+                className="hover:text-destructive rounded-full"
                 title="Remove filter"
+                aria-label="Remove filter"
               >
                 <X className="w-3 h-3" />
               </button>
@@ -150,7 +154,7 @@ export const Header: React.FC<HeaderProps> = ({
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="Search messages, topics, senders... (/ to search)"
-            className="w-full bg-transparent border-none outline-none text-xs text-[#1F1F1F] dark:text-slate-100 placeholder-[#747775] dark:placeholder-slate-400"
+            className="w-full bg-transparent border-none outline-none text-xs text-foreground placeholder:text-muted-foreground"
             aria-label="Search unified mail"
           />
 
@@ -159,15 +163,16 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 type="button"
                 onClick={() => onSearchChange("")}
-                className="p-1 rounded-full hover:bg-black/10 dark:hover:bg-white/10 text-[#444746] dark:text-slate-300 transition-colors"
+                className="p-1 rounded-full hover:bg-accent text-muted-foreground hover:text-foreground transition-colors"
                 title="Clear search query"
+                aria-label="Clear search query"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
             )}
 
             {/* Ctrl+K shortcut badge */}
-            <span className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded bg-white/70 dark:bg-slate-700/60 border border-[#D0D4DC] dark:border-slate-600 text-[10px] font-mono text-[#747775] dark:text-slate-300">
+            <span className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded bg-muted text-[10px] font-mono text-muted-foreground border border-border">
               Ctrl+K
             </span>
 
@@ -178,22 +183,22 @@ export const Header: React.FC<HeaderProps> = ({
                 onClick={() => setIsFilterMenuOpen(!isFilterMenuOpen)}
                 className={`p-1.5 rounded-full transition-colors relative ${
                   isCustomFilterActive
-                    ? "bg-[#0B57D0] text-white hover:bg-[#0842A0]"
-                    : "hover:bg-black/10 dark:hover:bg-white/10 text-[#444746] dark:text-slate-300"
+                    ? "bg-primary text-primary-foreground hover:bg-primary/90"
+                    : "hover:bg-accent text-muted-foreground hover:text-foreground"
                 }`}
                 title="Filter options"
                 aria-label="Filter options"
               >
                 <SlidersHorizontal className="w-3.5 h-3.5" />
                 {isCustomFilterActive && (
-                  <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-500 border border-white dark:border-slate-900" />
+                  <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-500 border border-card" />
                 )}
               </button>
 
               {/* Filter Options Dropdown Popover */}
               {isFilterMenuOpen && (
-                <div className="absolute right-0 top-full mt-2 w-64 bg-white dark:bg-slate-900 rounded-xl shadow-xl border border-[#E0E2EC] dark:border-slate-800 py-2 z-50 animate-in fade-in slide-in-from-top-1 duration-150">
-                  <div className="px-3 py-1.5 border-b border-[#F0F4F9] dark:border-slate-800 text-[11px] font-bold text-[#747775] dark:text-slate-400 uppercase tracking-wider">
+                <div className="absolute right-0 top-full mt-2 w-64 bg-card rounded-xl shadow-xl border border-border py-2 z-50 animate-in fade-in slide-in-from-top-1 duration-150">
+                  <div className="px-3 py-1.5 border-b border-border text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
                     Quick Filter Messages
                   </div>
                   <div className="py-1">
@@ -207,17 +212,17 @@ export const Header: React.FC<HeaderProps> = ({
                             onSelectFilter?.(qf.id);
                             setIsFilterMenuOpen(false);
                           }}
-                          className={`w-full px-3 py-2 text-left flex items-center justify-between text-xs hover:bg-[#F2F6FC] dark:hover:bg-slate-800 transition-colors ${
+                          className={`w-full px-3 py-2 text-left flex items-center justify-between text-xs hover:bg-accent transition-colors ${
                             isSelected
-                              ? "bg-[#E8F0FE] dark:bg-blue-950/70 text-[#0B57D0] dark:text-blue-300 font-semibold"
-                              : "text-[#1F1F1F] dark:text-slate-200"
+                              ? "bg-primary/10 text-primary font-semibold"
+                              : "text-foreground"
                           }`}
                         >
                           <div className="flex flex-col">
                             <span className="font-medium">{qf.label}</span>
-                            <span className="text-[10px] text-[#747775] dark:text-slate-400">{qf.desc}</span>
+                            <span className="text-[10px] text-muted-foreground">{qf.desc}</span>
                           </div>
-                          {isSelected && <Check className="w-4 h-4 text-[#0B57D0] dark:text-blue-400" />}
+                          {isSelected && <Check className="w-4 h-4 text-primary" />}
                         </button>
                       );
                     })}
@@ -232,8 +237,8 @@ export const Header: React.FC<HeaderProps> = ({
       {/* Right Controls: Status + Theme Toggle + AI Assistant + Tasks + Sync + Settings */}
       <div className="flex items-center gap-2 min-w-[240px] justify-end shrink-0">
         {/* Status Badge */}
-        <div className="hidden lg:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#E6F4EA] dark:bg-emerald-950/60 border border-[#CEEAD6] dark:border-emerald-800/80 text-[11px] font-medium text-[#137333] dark:text-emerald-400 shadow-2xs">
-          <span className="w-2 h-2 rounded-full bg-[#137333] dark:bg-emerald-400 animate-pulse" />
+        <div className="hidden lg:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-[11px] font-medium text-emerald-600 dark:text-emerald-400 shadow-2xs">
+          <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
           <span>Active &amp; Secure</span>
         </div>
 
@@ -241,14 +246,14 @@ export const Header: React.FC<HeaderProps> = ({
         <button
           type="button"
           onClick={onToggleTheme}
-          className="p-2 rounded-xl hover:bg-black/5 dark:hover:bg-white/10 text-[#444746] dark:text-slate-300 transition-all"
+          className="p-2 rounded-xl hover:bg-accent text-muted-foreground hover:text-foreground transition-all"
           title={theme === "dark" ? "Switch to Light Theme" : "Switch to Dark Theme"}
           aria-label={theme === "dark" ? "Switch to Light Theme" : "Switch to Dark Theme"}
         >
           {theme === "dark" ? (
             <Sun className="w-5 h-5 text-amber-400 rotate-0 transition-transform duration-300 hover:rotate-45" />
           ) : (
-            <Moon className="w-5 h-5 text-indigo-600 rotate-0 transition-transform duration-300 hover:-rotate-12" />
+            <Moon className="w-5 h-5 text-indigo-500 rotate-0 transition-transform duration-300 hover:-rotate-12" />
           )}
         </button>
 
@@ -256,7 +261,7 @@ export const Header: React.FC<HeaderProps> = ({
         <button
           type="button"
           onClick={onOpenAssistant}
-          className="p-2 rounded-xl hover:bg-[#E8F0FE] dark:hover:bg-blue-950/70 text-[#0B57D0] dark:text-blue-400 transition-colors"
+          className="p-2 rounded-xl hover:bg-primary/10 text-muted-foreground hover:text-primary transition-colors"
           title="Ask AI Assistant about emails"
           aria-label="Open email assistant"
         >
@@ -267,13 +272,13 @@ export const Header: React.FC<HeaderProps> = ({
         <button
           type="button"
           onClick={onToggleTasks}
-          className="p-2 rounded-xl hover:bg-[#E8F0FE] dark:hover:bg-blue-950/70 text-[#0B57D0] dark:text-blue-400 transition-colors relative"
+          className="p-2 rounded-xl hover:bg-primary/10 text-muted-foreground hover:text-primary transition-colors relative"
           title="Action Items & Follow-ups"
           aria-label="AI Action Items"
         >
-          <Sparkles className="w-5 h-5 text-[#0B57D0] dark:text-blue-400" />
+          <Sparkles className="w-5 h-5" />
           {pendingTasksCount > 0 && (
-            <span className="absolute -top-0.5 -right-0.5 w-4 h-4 rounded-full bg-[#B3261E] text-white text-[9px] font-bold flex items-center justify-center shadow-xs">
+            <span className="absolute -top-0.5 -right-0.5 w-4 h-4 rounded-full bg-destructive text-destructive-foreground text-[9px] font-bold flex items-center justify-center shadow-xs">
               {pendingTasksCount}
             </span>
           )}
@@ -284,18 +289,31 @@ export const Header: React.FC<HeaderProps> = ({
           type="button"
           onClick={onManualSync}
           disabled={isSyncing}
-          className="p-2 rounded-xl hover:bg-black/5 dark:hover:bg-white/10 text-[#444746] dark:text-slate-300 transition-colors disabled:opacity-50"
+          className="p-2 rounded-xl hover:bg-accent text-muted-foreground hover:text-foreground transition-colors disabled:opacity-50"
           title="Check for New Mail Now"
           aria-label="Sync Now"
         >
-          <RefreshCw className={`w-4 h-4 ${isSyncing ? "animate-spin text-[#0B57D0] dark:text-blue-400" : ""}`} />
+          <RefreshCw className={`w-4 h-4 ${isSyncing ? "animate-spin text-primary" : ""}`} />
         </button>
+
+        {/* ⌨️ Keyboard Shortcuts */}
+        {onOpenShortcuts && (
+          <button
+            type="button"
+            onClick={onOpenShortcuts}
+            className="p-2 rounded-xl hover:bg-accent text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+            title="Keyboard Shortcuts (?)"
+            aria-label="Keyboard Shortcuts"
+          >
+            <Keyboard className="w-5 h-5" />
+          </button>
+        )}
 
         {/* ⚙️ Settings */}
         <button
           type="button"
           onClick={onOpenSettings}
-          className="p-2 rounded-xl hover:bg-black/5 dark:hover:bg-white/10 text-[#444746] dark:text-slate-300 transition-colors"
+          className="p-2 rounded-xl hover:bg-accent text-muted-foreground hover:text-foreground transition-colors"
           title="Settings & Accounts"
           aria-label="Open Settings"
         >

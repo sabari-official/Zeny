@@ -135,7 +135,48 @@ async def send_email(
         body=payload.body,
         cc=payload.cc,
         bcc=payload.bcc,
+        db=db,
     )
+
+    # Ingest the sent message locally so it appears in the Sent box and conversation history immediately
+    try:
+        from datetime import UTC, datetime
+        from email.utils import getaddresses
+        from backend.app.services.sync.ingestion import ingest_email_record
+
+        recipients = [
+            {"type": "to", "name": name or None, "address": addr}
+            for name, addr in getaddresses([payload.to])
+            if addr
+        ]
+        if payload.cc:
+            recipients.extend(
+                [{"type": "cc", "name": name or None, "address": addr} for name, addr in getaddresses([payload.cc]) if addr]
+            )
+        if payload.bcc:
+            recipients.extend(
+                [{"type": "bcc", "name": name or None, "address": addr} for name, addr in getaddresses([payload.bcc]) if addr]
+            )
+
+        await ingest_email_record(
+            session=db,
+            account_id=account.id,
+            gmail_message_id=msg_id,
+            gmail_thread_id=msg_id,
+            internal_date=datetime.now(UTC),
+            from_name=account.email_address.split("@")[0],
+            from_address=account.email_address,
+            subject=payload.subject,
+            snippet=payload.body[:200],
+            body_text=payload.body,
+            body_html_sanitized=f"<p>{payload.body}</p>",
+            provider_labels=["SENT"],
+            recipients=recipients,
+            attachments=[],
+        )
+        await db.commit()
+    except Exception:
+        pass
 
     return SendEmailResponse(
         status="sent",

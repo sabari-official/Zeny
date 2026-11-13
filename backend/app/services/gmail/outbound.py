@@ -1,17 +1,23 @@
 import asyncio
 import base64
 from email.message import EmailMessage
+from functools import partial
 from typing import Any
 import uuid
 
+from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 
 from backend.app.core.errors import AppError, PolicyViolationError
 from backend.app.core.keyring_vault import KeyringVault
 from backend.app.services.ai.model_router import ModelRouter
-from backend.app.services.gmail.auth import decrypt_secret
-from backend.app.services.gmail.sync_service import _load_client_credentials
+from backend.app.services.gmail.auth import decrypt_secret, encrypt_secret
+from backend.app.services.gmail.sync_service import (
+    _google_token_expiry,
+    _load_client_credentials,
+    _normalize_token_expiry,
+)
 
 
 async def send_live_gmail_message(
@@ -22,6 +28,10 @@ async def send_live_gmail_message(
     body: str,
     cc: str | None = None,
     bcc: str | None = None,
+    thread_id: str | None = None,
+    in_reply_to: str | None = None,
+    references: str | None = None,
+    db: Any = None,
 ) -> str:
     """Builds an RFC 2822 MIME message and transmits it via the Gmail API."""
     if not cred or not cred.encrypted_refresh_token:
@@ -40,6 +50,7 @@ async def send_live_gmail_message(
         client_id=client_id,
         client_secret=client_secret,
         scopes=["https://www.googleapis.com/auth/gmail.send", "https://www.googleapis.com/auth/gmail.modify"],
+        expiry=_google_token_expiry(cred.access_token_expires_at),
     )
 
     msg = EmailMessage()
@@ -50,17 +61,42 @@ async def send_live_gmail_message(
         msg["Cc"] = cc
     if bcc:
         msg["Bcc"] = bcc
+    if in_reply_to:
+        msg["In-Reply-To"] = in_reply_to
+    if references:
+        msg["References"] = references
     msg.set_content(body)
 
     raw_bytes = base64.urlsafe_b64encode(msg.as_bytes()).decode("ascii")
 
-    def _send() -> str:
+    def _send() -> tuple[str, str | None, Any]:
+        if creds.expiry is None or creds.expired:
+            try:
+                creds.refresh(partial(Request(), timeout=10))
+            except Exception as exc:
+                raise AppError(
+                    "GMAIL_AUTH_REFRESH_FAILED",
+                    "Gmail authorization expired. Reconnect this account and try again.",
+                    status_code=401,
+                ) from exc
+
         service = build("gmail", "v1", credentials=creds)
-        res = service.users().messages().send(userId="me", body={"raw": raw_bytes}).execute()
-        return res.get("id", "")
+        body_payload: dict[str, Any] = {"raw": raw_bytes}
+        if thread_id:
+            body_payload["threadId"] = thread_id
+
+        res = service.users().messages().send(userId="me", body=body_payload).execute()
+        return res.get("id", ""), creds.token, creds.expiry
 
     try:
-        return await asyncio.to_thread(_send)
+        sent_id, new_token, new_expiry = await asyncio.to_thread(_send)
+        if db and new_token and new_token != access_token:
+            cred.encrypted_access_token = encrypt_secret(new_token)
+            cred.access_token_expires_at = _normalize_token_expiry(new_expiry)
+            await db.commit()
+        return sent_id
+    except AppError:
+        raise
     except Exception as exc:
         raise AppError("GMAIL_SEND_FAILED", f"Failed to send email via Gmail API: {exc}", status_code=502) from exc
 
@@ -92,9 +128,15 @@ async def modify_remote_gmail_labels(
             client_id=client_id,
             client_secret=client_secret,
             scopes=["https://www.googleapis.com/auth/gmail.modify"],
+            expiry=_google_token_expiry(cred.access_token_expires_at),
         )
 
         def _modify():
+            if creds.expiry is None or creds.expired:
+                try:
+                    creds.refresh(partial(Request(), timeout=10))
+                except Exception:
+                    pass
             service = build("gmail", "v1", credentials=creds)
             body: dict[str, Any] = {}
             if add_labels:
@@ -102,8 +144,13 @@ async def modify_remote_gmail_labels(
             if remove_labels:
                 body["removeLabelIds"] = remove_labels
             service.users().messages().modify(userId="me", id=gmail_message_id, body=body).execute()
+            return creds.token, creds.expiry
 
-        await asyncio.to_thread(_modify)
+        new_tok, new_exp = await asyncio.to_thread(_modify)
+        if db and new_tok and new_tok != access_token:
+            cred.encrypted_access_token = encrypt_secret(new_tok)
+            cred.access_token_expires_at = _normalize_token_expiry(new_exp)
+            await db.commit()
         return True
     except Exception:
         return False

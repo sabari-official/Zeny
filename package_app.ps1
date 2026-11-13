@@ -13,9 +13,11 @@ if (-not (Test-Path "D:\temp")) { New-Item -ItemType Directory -Path "D:\temp" -
 Write-Host "      Temp path ready: D:\temp" -ForegroundColor Green
 
 Write-Host "[2/4] Cleaning old release locks..." -ForegroundColor Yellow
+Stop-Process -Name "aura_backend", "gmail-ai-agent", "Zeny" -Force -ErrorAction SilentlyContinue
 $releaseLocks = @(
     "src-tauri\target\release\aura_backend.exe",
-    "src-tauri\target\release\gmail-ai-agent.exe"
+    "src-tauri\target\release\gmail-ai-agent.exe",
+    "src-tauri\target\release\Zeny.exe"
 )
 foreach ($file in $releaseLocks) {
     if (Test-Path $file) {
@@ -34,15 +36,21 @@ Write-Host ""
 npm --prefix apps/desktop run tauri:build
 
 if ($LASTEXITCODE -eq 0) {
+    if (Test-Path "src-tauri\target\release\gmail-ai-agent.exe") {
+        Copy-Item "src-tauri\target\release\gmail-ai-agent.exe" -Destination "src-tauri\target\release\Zeny.exe" -Force
+    }
+
+    & "$PSScriptRoot\scripts\create_shortcut.ps1"
+
     Write-Host ""
     Write-Host "==========================================================" -ForegroundColor Green
-    Write-Host "   BUILD SUCCESSFUL! REAL APPLICATION CREATED" -ForegroundColor Green
+    Write-Host "   BUILD SUCCESSFUL! PRODUCTION DESKTOP APP READY" -ForegroundColor Green
     Write-Host "==========================================================" -ForegroundColor Green
     Write-Host ""
     
     $installerPath = "D:\Gmail_AI_Agent_Production_Docs\src-tauri\target\release\bundle\nsis"
-    Write-Host "Installer Location:" -ForegroundColor Cyan
-    Write-Host "  $installerPath" -ForegroundColor White
+    Write-Host "Windows Setup Installer (.exe):" -ForegroundColor Cyan
+    Write-Host "  $installerPath\Zeny_0.1.0_x64-setup.exe" -ForegroundColor White
     Write-Host ""
     Write-Host "Opening installer folder in File Explorer..." -ForegroundColor Yellow
     Invoke-Item $installerPath

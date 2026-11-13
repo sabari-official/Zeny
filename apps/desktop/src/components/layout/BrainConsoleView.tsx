@@ -242,13 +242,13 @@ export const BrainConsoleView: React.FC<BrainConsoleViewProps> = ({
   };
 
   return (
-    <div className="flex flex-col h-full w-full bg-[#F8FAFD] dark:bg-[#0B0F19] text-[#1F1F1F] dark:text-slate-100 overflow-hidden font-sans transition-colors duration-200">
+    <div className="flex flex-col h-full w-full bg-background text-foreground overflow-hidden font-sans transition-colors duration-200">
       {/* Top Header */}
-      <div className="h-16 px-6 border-b border-[#E0E2EC] dark:border-slate-800 flex items-center justify-between bg-white dark:bg-[#0F1422] shrink-0 shadow-2xs">
+      <div className="h-16 px-6 border-b border-border flex items-center justify-between bg-card shrink-0 shadow-2xs">
         <div className="flex items-center gap-4">
           <button
             onClick={onBackToMail}
-            className="p-2 rounded-xl hover:bg-[#F0F4F9] dark:hover:bg-slate-800 text-[#444746] dark:text-slate-300 transition-colors"
+            className="p-2 rounded-xl hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
             title="Back to Mailbox"
           >
             <ArrowLeft className="w-5 h-5" />
@@ -256,24 +256,24 @@ export const BrainConsoleView: React.FC<BrainConsoleViewProps> = ({
           <div>
             <div className="flex items-center gap-2">
               <img src="/zeny-icon.png" alt="Zeny" className="w-6 h-6 object-contain" />
-              <h1 className="text-base font-bold text-[#1F1F1F] dark:text-white tracking-tight">
+              <h1 className="text-base font-bold text-foreground tracking-tight">
                 Settings &amp; Preferences
               </h1>
             </div>
-            <p className="text-xs text-[#747775] dark:text-slate-400">
+            <p className="text-xs text-muted-foreground">
               Manage accounts, sync settings, theme &amp; privacy controls
             </p>
           </div>
         </div>
 
         {/* Executive Tab Switcher */}
-        <div className="flex items-center gap-1 bg-[#F0F4F9] dark:bg-slate-800/80 p-1 rounded-xl border border-transparent dark:border-slate-700/60">
+        <div className="flex items-center gap-1 bg-muted p-1 rounded-xl border border-border">
           <button
             onClick={() => setActiveTab("accounts")}
             className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
               activeTab === "accounts"
-                ? "bg-white dark:bg-slate-900 text-[#0B57D0] dark:text-blue-400 shadow-2xs font-bold"
-                : "text-[#444746] dark:text-slate-400 hover:text-[#1F1F1F] dark:hover:text-slate-200"
+                ? "bg-card text-primary shadow-2xs font-bold"
+                : "text-muted-foreground hover:text-foreground"
             }`}
           >
             <UserCheck className="w-4 h-4" />
@@ -284,8 +284,8 @@ export const BrainConsoleView: React.FC<BrainConsoleViewProps> = ({
             onClick={() => setActiveTab("sync_storage")}
             className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
               activeTab === "sync_storage"
-                ? "bg-white dark:bg-slate-900 text-[#0B57D0] dark:text-blue-400 shadow-2xs font-bold"
-                : "text-[#444746] dark:text-slate-400 hover:text-[#1F1F1F] dark:hover:text-slate-200"
+                ? "bg-card text-primary shadow-2xs font-bold"
+                : "text-muted-foreground hover:text-foreground"
             }`}
           >
             <RefreshCw className="w-4 h-4" />
@@ -296,8 +296,8 @@ export const BrainConsoleView: React.FC<BrainConsoleViewProps> = ({
             onClick={() => setActiveTab("privacy")}
             className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
               activeTab === "privacy"
-                ? "bg-white dark:bg-slate-900 text-[#0B57D0] dark:text-blue-400 shadow-2xs font-bold"
-                : "text-[#444746] dark:text-slate-400 hover:text-[#1F1F1F] dark:hover:text-slate-200"
+                ? "bg-card text-primary shadow-2xs font-bold"
+                : "text-muted-foreground hover:text-foreground"
             }`}
           >
             <ShieldCheck className="w-4 h-4" />
@@ -306,29 +306,29 @@ export const BrainConsoleView: React.FC<BrainConsoleViewProps> = ({
         </div>
 
         {/* Right Info: Status Badge & Theme Quick Switch */}
-        <div className="flex items-center gap-3 text-xs text-[#444746] dark:text-slate-300">
-          <span className="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#E6F4EA] dark:bg-emerald-950/70 border border-[#CEEAD6] dark:border-emerald-800 text-[#137333] dark:text-emerald-400 font-medium">
-            <span className="w-2 h-2 rounded-full bg-[#137333] dark:bg-emerald-400 animate-pulse" />
+        <div className="flex items-center gap-3 text-xs text-muted-foreground">
+          <span className="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 font-medium">
+            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
             <span>Connected &amp; Ready</span>
           </span>
 
           {onToggleTheme && (
             <button
               onClick={onToggleTheme}
-              className="p-2 rounded-xl hover:bg-[#F0F4F9] dark:hover:bg-slate-800 text-[#444746] dark:text-slate-300 transition-colors"
+              className="p-2 rounded-xl hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
               title={theme === "dark" ? "Switch to Light Theme" : "Switch to Dark Theme"}
             >
               {theme === "dark" ? (
                 <Sun className="w-4 h-4 text-amber-400" />
               ) : (
-                <Moon className="w-4 h-4 text-indigo-600" />
+                <Moon className="w-4 h-4 text-primary" />
               )}
             </button>
           )}
 
           <button
             onClick={loadData}
-            className="p-2 rounded-xl hover:bg-[#F0F4F9] dark:hover:bg-slate-800 text-[#444746] dark:text-slate-300 transition-colors"
+            className="p-2 rounded-xl hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
             title="Refresh status data"
           >
             <RefreshCw className="w-4 h-4" />
@@ -341,8 +341,8 @@ export const BrainConsoleView: React.FC<BrainConsoleViewProps> = ({
         <div
           className={`px-6 py-2.5 text-xs font-medium flex items-center gap-2 transition-all shrink-0 ${
             statusMessage.type === "success"
-              ? "bg-[#E6F4EA] dark:bg-emerald-950/80 text-[#137333] dark:text-emerald-300 border-b border-[#CEEAD6] dark:border-emerald-800"
-              : "bg-[#FCE8E6] dark:bg-red-950/80 text-[#C5221F] dark:text-red-300 border-b border-[#FAD2CF] dark:border-red-900"
+              ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-b border-emerald-500/20"
+              : "bg-destructive/10 text-destructive border-b border-destructive/20"
           }`}
         >
           {statusMessage.type === "success" ? (
@@ -365,20 +365,20 @@ export const BrainConsoleView: React.FC<BrainConsoleViewProps> = ({
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
               {/* Left: Connected Accounts Management (7 cols) */}
               <div className="lg:col-span-7 flex flex-col gap-6">
-                <div className="p-6 bg-white dark:bg-[#0F1422] rounded-2xl border border-[#E0E2EC] dark:border-slate-800 shadow-2xs flex flex-col gap-5">
-                  <div className="flex items-center justify-between border-b border-[#F0F4F9] dark:border-slate-800 pb-4">
+                <div className="p-6 bg-card rounded-2xl border border-border shadow-2xs flex flex-col gap-5">
+                  <div className="flex items-center justify-between border-b border-border pb-4">
                     <div className="flex items-center gap-2.5">
-                      <div className="w-8 h-8 rounded-xl bg-[#E8F0FE] dark:bg-blue-950/80 text-[#0B57D0] dark:text-blue-400 flex items-center justify-center">
+                      <div className="w-8 h-8 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
                         <Mail className="w-4 h-4" />
                       </div>
                       <div>
-                        <h3 className="text-sm font-bold text-[#1F1F1F] dark:text-slate-100">Connected Google Accounts</h3>
-                        <p className="text-xs text-[#747775] dark:text-slate-400">
+                        <h3 className="text-sm font-bold text-foreground">Connected Google Accounts</h3>
+                        <p className="text-xs text-muted-foreground">
                           Accounts synchronized into your secure local workspace
                         </p>
                       </div>
                     </div>
-                    <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-[#E8F0FE] dark:bg-blue-950/80 text-[#0B57D0] dark:text-blue-300">
+                    <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-primary/10 text-primary border border-primary/20">
                       {credData?.accounts_count ?? 0} Connected
                     </span>
                   </div>
@@ -389,24 +389,24 @@ export const BrainConsoleView: React.FC<BrainConsoleViewProps> = ({
                       credData.accounts.map((acc) => (
                         <div
                           key={acc.id}
-                          className="flex items-center justify-between p-3.5 rounded-xl border border-[#E0E2EC] dark:border-slate-800 bg-[#F8FAFD] dark:bg-slate-900/60 hover:bg-[#F2F6FC] dark:hover:bg-slate-800/80 transition-colors"
+                          className="flex items-center justify-between p-3.5 rounded-xl border border-border bg-background hover:bg-muted/50 transition-colors"
                         >
                           <div className="flex items-center gap-3">
-                            <div className="w-9 h-9 rounded-full bg-gradient-to-tr from-[#0B57D0] to-blue-500 text-white flex items-center justify-center font-bold text-xs shadow-2xs">
+                            <div className="w-9 h-9 rounded-full bg-primary text-primary-foreground flex items-center justify-center font-bold text-xs shadow-2xs">
                               {acc.email_address[0].toUpperCase()}
                             </div>
                             <div>
-                              <div className="text-xs font-bold text-[#1F1F1F] dark:text-slate-100">{acc.email_address}</div>
-                              <div className="text-[10px] text-[#747775] dark:text-slate-400 flex items-center gap-2">
+                              <div className="text-xs font-bold text-foreground">{acc.email_address}</div>
+                              <div className="text-[10px] text-muted-foreground flex items-center gap-2">
                                 <span>Read-Only Access</span>
                                 <span>•</span>
-                                <span className="text-[#137333] dark:text-emerald-400 font-medium">Ready</span>
+                                <span className="text-emerald-600 dark:text-emerald-400 font-medium">Ready</span>
                               </div>
                             </div>
                           </div>
                           <div className="flex items-center gap-2">
                             {acc.has_oauth_token ? (
-                              <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-[#E6F4EA] dark:bg-emerald-950/80 text-[#137333] dark:text-emerald-300 font-bold flex items-center gap-1">
+                              <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-300 font-bold flex items-center gap-1">
                                 <CheckCircle2 className="w-3 h-3" />
                                 ACTIVE
                               </span>
@@ -414,7 +414,7 @@ export const BrainConsoleView: React.FC<BrainConsoleViewProps> = ({
                               <button
                                 onClick={handleAuthorizeOAuth}
                                 disabled={isBusy}
-                                className="text-[10px] px-2.5 py-1 rounded-xl bg-[#0B57D0] text-white font-bold hover:bg-[#0842A0] transition-colors flex items-center gap-1 shadow-2xs"
+                                className="text-[10px] px-2.5 py-1 rounded-xl bg-primary text-primary-foreground font-bold hover:bg-primary/90 transition-colors flex items-center gap-1 shadow-2xs cursor-pointer"
                                 title="Sign in with your Google account"
                               >
                                 <Key className="w-3 h-3" />
@@ -423,7 +423,7 @@ export const BrainConsoleView: React.FC<BrainConsoleViewProps> = ({
                             )}
                             <button
                               onClick={() => handleDisconnectAccount(acc.id)}
-                              className="p-1.5 rounded-xl text-[#747775] dark:text-slate-400 hover:text-[#B3261E] dark:hover:text-red-400 hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
+                              className="p-1.5 rounded-xl text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors cursor-pointer"
                               title="Disconnect account"
                             >
                               <Trash2 className="w-4 h-4" />
@@ -432,18 +432,18 @@ export const BrainConsoleView: React.FC<BrainConsoleViewProps> = ({
                         </div>
                       ))
                     ) : (
-                      <div className="p-6 rounded-xl bg-[#F8FAFD] dark:bg-slate-900/60 border border-dashed border-[#C4C7C5] dark:border-slate-700 text-center flex flex-col items-center gap-2">
-                        <Mail className="w-6 h-6 text-[#747775] dark:text-slate-400" />
-                        <span className="text-xs font-semibold text-[#1F1F1F] dark:text-slate-200">No Google account connected</span>
-                        <span className="text-[11px] text-[#747775] dark:text-slate-400">Connect an account below to view your emails and follow-ups.</span>
+                      <div className="p-6 rounded-xl bg-background border border-dashed border-border text-center flex flex-col items-center gap-2">
+                        <Mail className="w-6 h-6 text-muted-foreground" />
+                        <span className="text-xs font-semibold text-foreground">No Google account connected</span>
+                        <span className="text-[11px] text-muted-foreground">Connect an account below to view your emails and follow-ups.</span>
                       </div>
                     )}
                   </div>
 
                   {/* Add New Account Form */}
-                  <div className="p-4 rounded-xl bg-[#F0F4F9]/70 dark:bg-slate-900/40 border border-[#E0E2EC] dark:border-slate-800 space-y-3">
-                    <div className="text-xs font-bold text-[#1F1F1F] dark:text-slate-200 flex items-center gap-2">
-                      <Plus className="w-3.5 h-3.5 text-[#0B57D0] dark:text-blue-400" />
+                  <div className="p-4 rounded-xl bg-muted/40 border border-border space-y-3">
+                    <div className="text-xs font-bold text-foreground flex items-center gap-2">
+                      <Plus className="w-3.5 h-3.5 text-primary" />
                       <span>Connect Another Google Account</span>
                     </div>
 
@@ -451,7 +451,7 @@ export const BrainConsoleView: React.FC<BrainConsoleViewProps> = ({
                       type="button"
                       onClick={handleAuthorizeOAuth}
                       disabled={isBusy}
-                      className="w-full py-2.5 rounded-xl bg-[#0B57D0] hover:bg-[#0842A0] text-white text-xs font-semibold disabled:opacity-50 transition-all flex items-center justify-center gap-2 shadow-2xs"
+                      className="w-full py-2.5 rounded-xl bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold disabled:opacity-50 transition-all flex items-center justify-center gap-2 shadow-2xs cursor-pointer"
                     >
                       <Key className="w-4 h-4" />
                       <span>Connect With Google</span>
@@ -462,22 +462,22 @@ export const BrainConsoleView: React.FC<BrainConsoleViewProps> = ({
 
               {/* Right: Google OAuth Credentials (5 cols) */}
               <div className="lg:col-span-5 flex flex-col gap-6">
-                <div className="p-6 bg-white dark:bg-[#0F1422] rounded-2xl border border-[#E0E2EC] dark:border-slate-800 shadow-2xs flex flex-col gap-5">
-                  <div className="flex items-center justify-between border-b border-[#F0F4F9] dark:border-slate-800 pb-4">
+                <div className="p-6 bg-card rounded-2xl border border-border shadow-2xs flex flex-col gap-5">
+                  <div className="flex items-center justify-between border-b border-border pb-4">
                     <div className="flex items-center gap-2.5">
-                      <div className="w-8 h-8 rounded-xl bg-[#E8F0FE] dark:bg-blue-950/80 text-[#0B57D0] dark:text-blue-400 flex items-center justify-center">
+                      <div className="w-8 h-8 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
                         <Key className="w-4 h-4" />
                       </div>
                       <div>
-                        <h3 className="text-sm font-bold text-[#1F1F1F] dark:text-slate-100">Sign-In Configuration</h3>
-                        <p className="text-xs text-[#747775] dark:text-slate-400">Desktop client credentials</p>
+                        <h3 className="text-sm font-bold text-foreground">Sign-In Configuration</h3>
+                        <p className="text-xs text-muted-foreground">Desktop client credentials</p>
                       </div>
                     </div>
                     <span
-                      className={`text-[10px] px-2.5 py-1 rounded-full font-bold uppercase tracking-wider ${
+                      className={`text-[10px] px-2.5 py-1 rounded-full font-bold uppercase tracking-wider border ${
                         credData?.google_oauth_configured
-                          ? "bg-[#E6F4EA] dark:bg-emerald-950/80 text-[#137333] dark:text-emerald-300"
-                          : "bg-[#FEF7E0] dark:bg-amber-950/80 text-[#B06000] dark:text-amber-300"
+                          ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-600 dark:text-emerald-300"
+                          : "bg-amber-500/10 border-amber-500/20 text-amber-600 dark:text-amber-300"
                       }`}
                     >
                       {credData?.google_oauth_configured ? "Ready" : "Config Needed"}
@@ -486,30 +486,30 @@ export const BrainConsoleView: React.FC<BrainConsoleViewProps> = ({
 
                   <div className="space-y-4 text-xs">
                     {/* Client ID */}
-                    <div className="p-3.5 rounded-xl bg-[#F8FAFD] dark:bg-slate-900/60 border border-[#E0E2EC] dark:border-slate-800 flex flex-col gap-1.5">
+                    <div className="p-3.5 rounded-xl bg-background border border-border flex flex-col gap-1.5">
                       <div className="flex items-center justify-between">
-                        <span className="text-[10px] uppercase font-bold text-[#747775] dark:text-slate-400">Client Identifier</span>
+                        <span className="text-[10px] uppercase font-bold text-muted-foreground">Client Identifier</span>
                         {credData?.client_id && (
                           <button
                             type="button"
                             onClick={handleCopyClientId}
-                            className="text-[10px] text-[#0B57D0] dark:text-blue-400 flex items-center gap-1 hover:underline font-medium"
+                            className="text-[10px] text-primary flex items-center gap-1 hover:underline font-medium cursor-pointer"
                           >
-                            {copiedClientId ? <Check className="w-3 h-3 text-[#137333] dark:text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                            {copiedClientId ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
                             <span>{copiedClientId ? "Copied" : "Copy"}</span>
                           </button>
                         )}
                       </div>
-                      <span className="font-mono text-[#1F1F1F] dark:text-slate-200 font-semibold break-all text-[11px] bg-white dark:bg-slate-800 p-2 rounded-lg border border-[#E0E2EC] dark:border-slate-700">
+                      <span className="font-mono text-foreground font-semibold break-all text-[11px] bg-card p-2 rounded-lg border border-border">
                         {credData?.client_id || "Configured in application secure storage"}
                       </span>
                     </div>
 
                     {/* Credentials JSON Path */}
-                    <div className="flex flex-col gap-2 pt-2 border-t border-[#F0F4F9] dark:border-slate-800">
+                    <div className="flex flex-col gap-2 pt-2 border-t border-border">
                       <div className="flex items-center justify-between">
-                        <label className="text-xs font-bold text-[#1F1F1F] dark:text-slate-200">Credentials File Path</label>
-                        <span className="text-[10px] text-[#747775] dark:text-slate-400">Optional</span>
+                        <label className="text-xs font-bold text-foreground">Credentials File Path</label>
+                        <span className="text-[10px] text-muted-foreground">Optional</span>
                       </div>
                       <div className="flex gap-2">
                         <div className="relative flex-1">
@@ -518,25 +518,25 @@ export const BrainConsoleView: React.FC<BrainConsoleViewProps> = ({
                             value={configPathInput}
                             onChange={(e) => setConfigPathInput(e.target.value)}
                             placeholder="e.g. C:/secrets/credentials.json"
-                            className="w-full px-3 py-2 rounded-xl border border-[#E0E2EC] dark:border-slate-700 text-xs font-mono bg-white dark:bg-slate-800 text-[#1F1F1F] dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#0B57D0]/20 focus:border-[#0B57D0]"
+                            className="w-full px-3 py-2 rounded-xl border border-border text-xs font-mono bg-background text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary"
                           />
                         </div>
                         <button
                           type="button"
                           onClick={handleUpdateConfigPath}
                           disabled={isBusy || !configPathInput.trim()}
-                          className="px-4 py-2 rounded-xl bg-[#0B57D0] hover:bg-[#0842A0] text-white text-xs font-semibold disabled:opacity-50 transition-all shrink-0 shadow-2xs"
+                          className="px-4 py-2 rounded-xl bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold disabled:opacity-50 transition-all shrink-0 shadow-2xs cursor-pointer"
                         >
                           Save
                         </button>
                       </div>
                       {credData?.google_oauth_configured ? (
-                        <p className="text-[11px] text-[#137333] dark:text-emerald-400 font-medium flex items-center gap-1">
+                        <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium flex items-center gap-1">
                           <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                           Built-in credentials are ready. No custom configuration is required.
                         </p>
                       ) : (
-                        <p className="text-[11px] text-[#747775] dark:text-slate-400">
+                        <p className="text-[11px] text-muted-foreground">
                           Optionally specify the local path to your custom Google Cloud client credentials file.
                         </p>
                       )}
@@ -556,10 +556,10 @@ export const BrainConsoleView: React.FC<BrainConsoleViewProps> = ({
             {/* Row 1: Sync Controls & Mailbox Stats */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
               {/* Mailbox Sync Controls (6 cols) */}
-              <div className="lg:col-span-6 p-6 bg-white dark:bg-[#0F1422] rounded-2xl border border-[#E0E2EC] dark:border-slate-800 shadow-2xs flex flex-col gap-4">
-                <div className="border-b border-[#F0F4F9] dark:border-slate-800 pb-3">
-                  <h3 className="text-sm font-bold text-[#1F1F1F] dark:text-slate-100">Mailbox Sync Controls</h3>
-                  <p className="text-xs text-[#747775] dark:text-slate-400 mt-0.5">
+              <div className="lg:col-span-6 p-6 bg-card rounded-2xl border border-border shadow-2xs flex flex-col gap-4">
+                <div className="border-b border-border pb-3">
+                  <h3 className="text-sm font-bold text-foreground">Mailbox Sync Controls</h3>
+                  <p className="text-xs text-muted-foreground mt-0.5">
                     Sync your inbox on demand across all connected Google accounts
                   </p>
                 </div>
@@ -568,44 +568,44 @@ export const BrainConsoleView: React.FC<BrainConsoleViewProps> = ({
                   <button
                     onClick={onManualSync}
                     disabled={isSyncing}
-                    className="w-full p-4 rounded-2xl border border-[#E0E2EC] dark:border-slate-800 hover:border-[#0B57D0] dark:hover:border-blue-500 bg-[#F8FAFD] dark:bg-slate-900/60 hover:bg-[#F2F6FC] dark:hover:bg-slate-800/80 transition-all flex items-center justify-between text-left group"
+                    className="w-full p-4 rounded-2xl border border-border hover:border-primary/50 bg-background hover:bg-muted/50 transition-all flex items-center justify-between text-left group cursor-pointer"
                   >
                     <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-xl bg-[#E8F0FE] dark:bg-blue-950/80 flex items-center justify-center text-[#0B57D0] dark:text-blue-400">
+                      <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center text-primary">
                         <RefreshCw className={`w-5 h-5 ${isSyncing ? "animate-spin" : ""}`} />
                       </div>
                       <div>
-                        <div className="text-sm font-bold text-[#1F1F1F] dark:text-slate-100 group-hover:text-[#0B57D0] dark:group-hover:text-blue-400">
+                        <div className="text-sm font-bold text-foreground group-hover:text-primary transition-colors">
                           {isSyncing ? "Checking for new mail..." : "Check All Accounts Now"}
                         </div>
-                        <div className="text-xs text-[#747775] dark:text-slate-400">
+                        <div className="text-xs text-muted-foreground">
                           Fetches newest emails and refreshes smart action items
                         </div>
                       </div>
                     </div>
-                    <span className="text-xs px-3 py-1.5 rounded-xl bg-[#E8F0FE] dark:bg-blue-950/80 text-[#0B57D0] dark:text-blue-300 font-semibold shadow-2xs">
+                    <span className="text-xs px-3 py-1.5 rounded-xl bg-primary/10 text-primary font-semibold shadow-2xs border border-primary/20">
                       Sync
                     </span>
                   </button>
 
                   <button
                     onClick={onManualImport}
-                    className="w-full p-4 rounded-2xl border border-[#E0E2EC] dark:border-slate-800 hover:border-[#0B57D0] dark:hover:border-blue-500 bg-[#F8FAFD] dark:bg-slate-900/60 hover:bg-[#F2F6FC] dark:hover:bg-slate-800/80 transition-all flex items-center justify-between text-left group"
+                    className="w-full p-4 rounded-2xl border border-border hover:border-primary/50 bg-background hover:bg-muted/50 transition-all flex items-center justify-between text-left group cursor-pointer"
                   >
                     <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-xl bg-[#E8F0FE] dark:bg-blue-950/80 flex items-center justify-center text-[#0B57D0] dark:text-blue-400">
+                      <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center text-primary">
                         <Download className="w-5 h-5" />
                       </div>
                       <div>
-                        <div className="text-sm font-bold text-[#1F1F1F] dark:text-slate-100 group-hover:text-[#0B57D0] dark:group-hover:text-blue-400">
+                        <div className="text-sm font-bold text-foreground group-hover:text-primary transition-colors">
                           Review Action Items
                         </div>
-                        <div className="text-xs text-[#747775] dark:text-slate-400">
+                        <div className="text-xs text-muted-foreground">
                           Inspect detected follow-up tasks and email commitments
                         </div>
                       </div>
                     </div>
-                    <span className="text-xs px-3 py-1.5 rounded-xl bg-[#E8F0FE] dark:bg-blue-950/80 text-[#0B57D0] dark:text-blue-300 font-semibold shadow-2xs">
+                    <span className="text-xs px-3 py-1.5 rounded-xl bg-primary/10 text-primary font-semibold shadow-2xs border border-primary/20">
                       View
                     </span>
                   </button>
@@ -613,37 +613,37 @@ export const BrainConsoleView: React.FC<BrainConsoleViewProps> = ({
               </div>
 
               {/* Local Storage Entity Counters (6 cols) */}
-              <div className="lg:col-span-6 p-6 bg-white dark:bg-[#0F1422] rounded-2xl border border-[#E0E2EC] dark:border-slate-800 shadow-2xs flex flex-col gap-4">
-                <div className="border-b border-[#F0F4F9] dark:border-slate-800 pb-3 flex items-center justify-between">
+              <div className="lg:col-span-6 p-6 bg-card rounded-2xl border border-border shadow-2xs flex flex-col gap-4">
+                <div className="border-b border-border pb-3 flex items-center justify-between">
                   <div>
-                    <h3 className="text-sm font-bold text-[#1F1F1F] dark:text-slate-100">Mailbox Statistics</h3>
-                    <p className="text-xs text-[#747775] dark:text-slate-400 mt-0.5">Encrypted local storage on your device</p>
+                    <h3 className="text-sm font-bold text-foreground">Mailbox Statistics</h3>
+                    <p className="text-xs text-muted-foreground mt-0.5">Encrypted local storage on your device</p>
                   </div>
-                  <Database className="w-4 h-4 text-[#0B57D0] dark:text-blue-400" />
+                  <Database className="w-4 h-4 text-primary" />
                 </div>
 
                 <div className="grid grid-cols-2 gap-3">
-                  <div className="p-4 rounded-xl bg-[#F8FAFD] dark:bg-slate-900/60 border border-[#E0E2EC] dark:border-slate-800">
-                    <div className="text-xs font-semibold text-[#747775] dark:text-slate-400 uppercase tracking-wider">Total Emails</div>
-                    <div className="text-2xl font-bold text-[#1F1F1F] dark:text-slate-100 mt-1">
+                  <div className="p-4 rounded-xl bg-background border border-border">
+                    <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Total Emails</div>
+                    <div className="text-2xl font-bold text-foreground mt-1 font-mono">
                       {data?.database_stats.emails_count ?? 0}
                     </div>
                   </div>
-                  <div className="p-4 rounded-xl bg-[#F8FAFD] dark:bg-slate-900/60 border border-[#E0E2EC] dark:border-slate-800">
-                    <div className="text-xs font-semibold text-[#747775] dark:text-slate-400 uppercase tracking-wider">Threads</div>
-                    <div className="text-2xl font-bold text-[#1F1F1F] dark:text-slate-100 mt-1">
+                  <div className="p-4 rounded-xl bg-background border border-border">
+                    <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Threads</div>
+                    <div className="text-2xl font-bold text-foreground mt-1 font-mono">
                       {data?.database_stats.threads_count ?? 0}
                     </div>
                   </div>
-                  <div className="p-4 rounded-xl bg-[#F8FAFD] dark:bg-slate-900/60 border border-[#E0E2EC] dark:border-slate-800">
-                    <div className="text-xs font-semibold text-[#747775] dark:text-slate-400 uppercase tracking-wider">Action Items</div>
-                    <div className="text-2xl font-bold text-[#137333] dark:text-emerald-400 mt-1">
+                  <div className="p-4 rounded-xl bg-background border border-border">
+                    <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Action Items</div>
+                    <div className="text-2xl font-bold text-emerald-600 dark:text-emerald-400 mt-1 font-mono">
                       {data?.database_stats.tasks_count ?? 0}
                     </div>
                   </div>
-                  <div className="p-4 rounded-xl bg-[#F8FAFD] dark:bg-slate-900/60 border border-[#E0E2EC] dark:border-slate-800">
-                    <div className="text-xs font-semibold text-[#747775] dark:text-slate-400 uppercase tracking-wider">Search Entries</div>
-                    <div className="text-2xl font-bold text-[#0B57D0] dark:text-blue-400 mt-1">
+                  <div className="p-4 rounded-xl bg-background border border-border">
+                    <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Search Entries</div>
+                    <div className="text-2xl font-bold text-primary mt-1 font-mono">
                       {data?.database_stats.embeddings_count ?? 0}
                     </div>
                   </div>
@@ -652,22 +652,22 @@ export const BrainConsoleView: React.FC<BrainConsoleViewProps> = ({
             </div>
 
             {/* Appearance Preference Card */}
-            <div className="p-6 bg-white dark:bg-[#0F1422] rounded-2xl border border-[#E0E2EC] dark:border-slate-800 shadow-2xs flex items-center justify-between">
+            <div className="p-6 bg-card rounded-2xl border border-border shadow-2xs flex items-center justify-between">
               <div>
-                <h3 className="text-sm font-bold text-[#1F1F1F] dark:text-slate-100">Appearance &amp; Theme</h3>
-                <p className="text-xs text-[#747775] dark:text-slate-400 mt-0.5">
+                <h3 className="text-sm font-bold text-foreground">Appearance &amp; Theme</h3>
+                <p className="text-xs text-muted-foreground mt-0.5">
                   Choose between comfortable light mode and high-contrast dark mode
                 </p>
               </div>
 
-              <div className="flex items-center gap-2 bg-[#F0F4F9] dark:bg-slate-800/80 p-1 rounded-xl border border-transparent dark:border-slate-700/60">
+              <div className="flex items-center gap-2 bg-muted p-1 rounded-xl border border-border">
                 <button
                   type="button"
                   onClick={() => theme === "dark" && onToggleTheme?.()}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                     theme === "light"
-                      ? "bg-white text-[#0B57D0] shadow-xs font-bold"
-                      : "text-[#747775] dark:text-slate-400 hover:text-[#1F1F1F] dark:hover:text-slate-200"
+                      ? "bg-card text-primary shadow-xs font-bold"
+                      : "text-muted-foreground hover:text-foreground"
                   }`}
                 >
                   <Sun className="w-3.5 h-3.5 text-amber-500" />
@@ -676,30 +676,30 @@ export const BrainConsoleView: React.FC<BrainConsoleViewProps> = ({
                 <button
                   type="button"
                   onClick={() => theme === "light" && onToggleTheme?.()}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                     theme === "dark"
-                      ? "bg-slate-900 text-blue-400 shadow-xs font-bold"
-                      : "text-[#747775] dark:text-slate-400 hover:text-[#1F1F1F] dark:hover:text-slate-200"
+                      ? "bg-card text-primary shadow-xs font-bold"
+                      : "text-muted-foreground hover:text-foreground"
                   }`}
                 >
-                  <Moon className="w-3.5 h-3.5 text-indigo-400" />
+                  <Moon className="w-3.5 h-3.5 text-primary" />
                   <span>Dark Theme</span>
                 </button>
               </div>
             </div>
 
             {/* Recent Activity Table */}
-            <div className="p-6 bg-white dark:bg-[#0F1422] rounded-2xl border border-[#E0E2EC] dark:border-slate-800 shadow-2xs flex flex-col gap-4">
-              <div className="border-b border-[#F0F4F9] dark:border-slate-800 pb-3">
-                <h3 className="text-sm font-bold text-[#1F1F1F] dark:text-slate-100">Recent Sync &amp; Index Activity</h3>
-                <p className="text-xs text-[#747775] dark:text-slate-400 mt-0.5">
+            <div className="p-6 bg-card rounded-2xl border border-border shadow-2xs flex flex-col gap-4">
+              <div className="border-b border-border pb-3">
+                <h3 className="text-sm font-bold text-foreground">Recent Sync &amp; Index Activity</h3>
+                <p className="text-xs text-muted-foreground mt-0.5">
                   Recent synchronization runs and background updates
                 </p>
               </div>
 
-              <div className="border border-[#E0E2EC] dark:border-slate-800 rounded-xl overflow-hidden">
+              <div className="border border-border rounded-xl overflow-hidden">
                 <table className="w-full text-left text-xs">
-                  <thead className="bg-[#F8FAFD] dark:bg-slate-900/60 border-b border-[#E0E2EC] dark:border-slate-800 text-[#444746] dark:text-slate-400">
+                  <thead className="bg-muted/60 border-b border-border text-muted-foreground font-mono">
                     <tr>
                       <th className="py-3 px-4 font-semibold">OPERATION</th>
                       <th className="py-3 px-4 font-semibold">STATUS</th>
@@ -707,33 +707,33 @@ export const BrainConsoleView: React.FC<BrainConsoleViewProps> = ({
                       <th className="py-3 px-4 font-semibold">TIMESTAMP</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#E0E2EC] dark:divide-slate-800 bg-white dark:bg-[#0F1422]">
+                  <tbody className="divide-y divide-border bg-card">
                     {data?.recent_jobs && data.recent_jobs.length > 0 ? (
                       data.recent_jobs.map((job) => (
-                        <tr key={job.id} className="hover:bg-[#F8FAFD] dark:hover:bg-slate-900/40 transition-colors">
-                          <td className="py-3 px-4 font-semibold text-[#1F1F1F] dark:text-slate-100">{job.type}</td>
+                        <tr key={job.id} className="hover:bg-muted/40 transition-colors">
+                          <td className="py-3 px-4 font-semibold text-foreground">{job.type}</td>
                           <td className="py-3 px-4">
                             <span
-                              className={`text-[10px] px-2.5 py-0.5 rounded-full font-bold ${
+                              className={`text-[10px] px-2.5 py-0.5 rounded-full font-bold border ${
                                 job.status === "completed"
-                                  ? "bg-[#E6F4EA] dark:bg-emerald-950/80 text-[#137333] dark:text-emerald-300"
+                                  ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-600 dark:text-emerald-300"
                                   : job.status === "running"
-                                  ? "bg-[#E8F0FE] dark:bg-blue-950/80 text-[#0B57D0] dark:text-blue-300"
-                                  : "bg-[#FEF7E0] dark:bg-amber-950/80 text-[#B06000] dark:text-amber-300"
+                                  ? "bg-primary/10 border-primary/20 text-primary"
+                                  : "bg-amber-500/10 border-amber-500/20 text-amber-600 dark:text-amber-300"
                               }`}
                             >
                               {job.status.toUpperCase()}
                             </span>
                           </td>
-                          <td className="py-3 px-4 font-mono text-muted-foreground dark:text-slate-400">{job.progress}</td>
-                          <td className="py-3 px-4 text-[#747775] dark:text-slate-400">
+                          <td className="py-3 px-4 font-mono text-muted-foreground">{job.progress}</td>
+                          <td className="py-3 px-4 text-muted-foreground font-mono">
                             {new Date(job.created_at).toLocaleTimeString()}
                           </td>
                         </tr>
                       ))
                     ) : (
                       <tr>
-                        <td colSpan={4} className="py-6 text-center text-[#747775] dark:text-slate-400">
+                        <td colSpan={4} className="py-6 text-center text-muted-foreground">
                           No recent background sync operations recorded.
                         </td>
                       </tr>
@@ -751,33 +751,33 @@ export const BrainConsoleView: React.FC<BrainConsoleViewProps> = ({
         {activeTab === "privacy" && (
           <div className="space-y-6 animate-in fade-in duration-200">
             {/* Zero External Leak Guarantee Card */}
-            <div className="p-6 bg-gradient-to-r from-emerald-50 to-teal-50 dark:from-emerald-950/40 dark:to-teal-950/30 rounded-2xl border border-emerald-200 dark:border-emerald-800 shadow-2xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+            <div className="p-6 bg-card rounded-2xl border border-border shadow-2xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-emerald-100 dark:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
                   <Lock className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-bold text-emerald-900 dark:text-emerald-200">On-Device Privacy Guarantee</h3>
-                  <p className="text-xs text-emerald-700 dark:text-emerald-300/80 mt-0.5">
+                  <h3 className="text-sm font-bold text-foreground">On-Device Privacy Guarantee</h3>
+                  <p className="text-xs text-muted-foreground mt-0.5">
                     Your emails, search indexes, and tokens are stored locally on your device.
                   </p>
                 </div>
               </div>
-              <span className="text-xs px-3 py-1.5 rounded-full bg-emerald-600 text-white font-semibold shadow-2xs">
+              <span className="text-xs px-3 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 font-semibold shadow-2xs">
                 Private &amp; Secure
               </span>
             </div>
 
             {/* Smart Search & AI Features */}
-            <div className="p-6 bg-white dark:bg-[#0F1422] rounded-2xl border border-[#E0E2EC] dark:border-slate-800 shadow-2xs flex flex-col gap-5">
-              <div className="border-b border-[#F0F4F9] dark:border-slate-800 pb-4 flex items-center justify-between">
+            <div className="p-6 bg-card rounded-2xl border border-border shadow-2xs flex flex-col gap-5">
+              <div className="border-b border-border pb-4 flex items-center justify-between">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-8 h-8 rounded-xl bg-[#F3E8FD] dark:bg-purple-950/80 text-[#9333EA] dark:text-purple-400 flex items-center justify-center">
+                  <div className="w-8 h-8 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
                     <Sparkles className="w-4 h-4" />
                   </div>
                   <div>
-                    <h3 className="text-sm font-bold text-[#1F1F1F] dark:text-slate-100">Smart Features &amp; Privacy</h3>
-                    <p className="text-xs text-[#747775] dark:text-slate-400">
+                    <h3 className="text-sm font-bold text-foreground">Smart Features &amp; Privacy</h3>
+                    <p className="text-xs text-muted-foreground">
                       Local on-device processing handles search and categorization
                     </p>
                   </div>
@@ -785,9 +785,9 @@ export const BrainConsoleView: React.FC<BrainConsoleViewProps> = ({
               </div>
 
               {/* Roles Table */}
-              <div className="border border-[#E0E2EC] dark:border-slate-800 rounded-xl overflow-hidden">
+              <div className="border border-border rounded-xl overflow-hidden">
                 <table className="w-full text-left text-xs">
-                  <thead className="bg-[#F8FAFD] dark:bg-slate-900/60 border-b border-[#E0E2EC] dark:border-slate-800 text-[#444746] dark:text-slate-400">
+                  <thead className="bg-muted/60 border-b border-border text-muted-foreground font-mono">
                     <tr>
                       <th className="py-3 px-4 font-semibold">CAPABILITY</th>
                       <th className="py-3 px-4 font-semibold">PROCESSING ENGINE</th>
@@ -795,25 +795,25 @@ export const BrainConsoleView: React.FC<BrainConsoleViewProps> = ({
                       <th className="py-3 px-4 font-semibold">STATUS</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#E0E2EC] dark:divide-slate-800 bg-white dark:bg-[#0F1422]">
+                  <tbody className="divide-y divide-border bg-card">
                     {data?.ai_governance.assigned_models && data.ai_governance.assigned_models.length > 0 ? (
                       data.ai_governance.assigned_models.map((m, idx) => (
-                        <tr key={idx} className="hover:bg-[#F8FAFD] dark:hover:bg-slate-900/40 transition-colors">
-                          <td className="py-3 px-4 font-semibold text-[#1F1F1F] dark:text-slate-100">{m.task_name}</td>
-                          <td className="py-3 px-4 font-medium text-[#0B57D0] dark:text-blue-400">{m.assigned_model}</td>
+                        <tr key={idx} className="hover:bg-muted/40 transition-colors">
+                          <td className="py-3 px-4 font-semibold text-foreground">{m.task_name}</td>
+                          <td className="py-3 px-4 font-medium text-primary font-mono">{m.assigned_model}</td>
                           <td className="py-3 px-4">
                             <span
-                              className={`text-[10px] px-2.5 py-0.5 rounded-full font-semibold ${
+                              className={`text-[10px] px-2.5 py-0.5 rounded-full font-semibold border ${
                                 m.provider.toLowerCase().includes("local") || m.provider.toLowerCase().includes("ollama")
-                                  ? "bg-[#F3E8FD] dark:bg-purple-950/80 text-[#9333EA] dark:text-purple-300"
-                                  : "bg-[#E8F0FE] dark:bg-blue-950/80 text-[#0B57D0] dark:text-blue-300"
+                                  ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-600 dark:text-emerald-300"
+                                  : "bg-primary/10 border-primary/20 text-primary"
                               }`}
                             >
                               {m.provider.toLowerCase().includes("local") || m.provider.toLowerCase().includes("ollama") ? "On-Device" : "Cloud"}
                             </span>
                           </td>
                           <td className="py-3 px-4">
-                            <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-[#E6F4EA] dark:bg-emerald-950/80 text-[#137333] dark:text-emerald-300 font-bold">
+                            <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-300 font-bold">
                               ACTIVE
                             </span>
                           </td>
@@ -821,7 +821,7 @@ export const BrainConsoleView: React.FC<BrainConsoleViewProps> = ({
                       ))
                     ) : (
                       <tr>
-                        <td colSpan={4} className="py-6 text-center text-[#747775] dark:text-slate-400">
+                        <td colSpan={4} className="py-6 text-center text-muted-foreground">
                           All smart capabilities active and running locally.
                         </td>
                       </tr>
@@ -832,24 +832,24 @@ export const BrainConsoleView: React.FC<BrainConsoleViewProps> = ({
             </div>
 
             {/* Security Audit Trail */}
-            <div className="p-6 bg-white dark:bg-[#0F1422] rounded-2xl border border-[#E0E2EC] dark:border-slate-800 shadow-2xs flex flex-col gap-4">
-              <div className="border-b border-[#F0F4F9] dark:border-slate-800 pb-3 flex items-center justify-between">
+            <div className="p-6 bg-card rounded-2xl border border-border shadow-2xs flex flex-col gap-4">
+              <div className="border-b border-border pb-3 flex items-center justify-between">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-8 h-8 rounded-xl bg-[#E6F4EA] dark:bg-emerald-950/80 text-[#137333] dark:text-emerald-400 flex items-center justify-center">
+                  <div className="w-8 h-8 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
                     <ShieldCheck className="w-4 h-4" />
                   </div>
                   <div>
-                    <h3 className="text-sm font-bold text-[#1F1F1F] dark:text-slate-100">Security &amp; Access Log</h3>
-                    <p className="text-xs text-[#747775] dark:text-slate-400">
+                    <h3 className="text-sm font-bold text-foreground">Security &amp; Access Log</h3>
+                    <p className="text-xs text-muted-foreground">
                       Transparent log of local database syncs and sign-in operations
                     </p>
                   </div>
                 </div>
               </div>
 
-              <div className="border border-[#E0E2EC] dark:border-slate-800 rounded-xl overflow-hidden">
+              <div className="border border-border rounded-xl overflow-hidden">
                 <table className="w-full text-left text-xs">
-                  <thead className="bg-[#F8FAFD] dark:bg-slate-900/60 border-b border-[#E0E2EC] dark:border-slate-800 text-[#444746] dark:text-slate-400">
+                  <thead className="bg-muted/60 border-b border-border text-muted-foreground font-mono">
                     <tr>
                       <th className="py-3 px-4 font-semibold">TIME</th>
                       <th className="py-3 px-4 font-semibold">ACTION</th>
@@ -857,17 +857,17 @@ export const BrainConsoleView: React.FC<BrainConsoleViewProps> = ({
                       <th className="py-3 px-4 font-semibold">RESULT</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#E0E2EC] dark:divide-slate-800 bg-white dark:bg-[#0F1422]">
+                  <tbody className="divide-y divide-border bg-card">
                     {data?.recent_audit_events && data.recent_audit_events.length > 0 ? (
                       data.recent_audit_events.map((evt) => (
-                        <tr key={evt.id} className="hover:bg-[#F8FAFD] dark:hover:bg-slate-900/40 transition-colors">
-                          <td className="py-3 px-4 text-[#747775] dark:text-slate-400 font-mono">
+                        <tr key={evt.id} className="hover:bg-muted/40 transition-colors">
+                          <td className="py-3 px-4 text-muted-foreground font-mono">
                             {new Date(evt.created_at).toLocaleTimeString()}
                           </td>
-                          <td className="py-3 px-4 font-semibold text-[#1F1F1F] dark:text-slate-100">{evt.action}</td>
-                          <td className="py-3 px-4 text-[#444746] dark:text-slate-300 font-mono">{evt.target}</td>
+                          <td className="py-3 px-4 font-semibold text-foreground">{evt.action}</td>
+                          <td className="py-3 px-4 text-foreground font-mono">{evt.target}</td>
                           <td className="py-3 px-4">
-                            <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-[#E6F4EA] dark:bg-emerald-950/80 text-[#137333] dark:text-emerald-300 font-bold">
+                            <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-300 font-bold">
                               {evt.result}
                             </span>
                           </td>
@@ -875,7 +875,7 @@ export const BrainConsoleView: React.FC<BrainConsoleViewProps> = ({
                       ))
                     ) : (
                       <tr>
-                        <td colSpan={4} className="py-6 text-center text-[#747775] dark:text-slate-400">
+                        <td colSpan={4} className="py-6 text-center text-muted-foreground">
                           Security log initialized. Operations will appear here as they execute.
                         </td>
                       </tr>

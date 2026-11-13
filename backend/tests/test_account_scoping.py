@@ -9,7 +9,7 @@ from backend.app.core.config import settings
 from backend.app.core.errors import NotFoundError
 from backend.app.db.repositories.email_repository import EmailRepository
 from backend.app.models.account import AppUser, GmailAccount, LocalProfile, OAuthCredential
-from backend.app.models.email import Email, EmailThread
+from backend.app.models.email import Email, EmailAttachment, EmailRecipient, EmailThread
 from backend.app.services.gmail.sync_service import fetch_and_ingest_messages
 
 
@@ -297,3 +297,83 @@ async def test_disconnect_clears_local_token_and_reports_revocation(
         select(OAuthCredential).where(OAuthCredential.gmail_account_id == account.id)
     )
     assert remaining_credential is None
+
+
+@pytest.mark.asyncio
+async def test_get_thread_route_with_recipients_and_attachments(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    auth_headers: dict[str, str],
+) -> None:
+    user = AppUser(email="thread_test_user@example.com")
+    db_session.add(user)
+    await db_session.flush()
+
+    account = GmailAccount(
+        user_id=user.id,
+        email_address="thread_test@example.com",
+        status="active",
+        profile_id=settings.local_profile_id,
+    )
+    db_session.add(account)
+    await db_session.flush()
+
+    thread = EmailThread(
+        gmail_account_id=account.id,
+        gmail_thread_id="th_12345",
+        subject_normalized="Team Sync",
+        last_message_at=datetime.now(UTC),
+    )
+    db_session.add(thread)
+    await db_session.flush()
+
+    email = Email(
+        gmail_account_id=account.id,
+        thread_id=thread.id,
+        gmail_message_id="msg_th_01",
+        internal_date=datetime.now(UTC),
+        from_name="Alice",
+        from_address="alice@example.com",
+        subject="Team Sync",
+        snippet="Sync notes attached...",
+        content_hash="th_hash_01",
+    )
+    db_session.add(email)
+    await db_session.flush()
+
+    rec = EmailRecipient(
+        email_id=email.id,
+        recipient_type="to",
+        display_name="Bob",
+        email_address="bob@example.com",
+    )
+    att = EmailAttachment(
+        email_id=email.id,
+        gmail_attachment_id="att_th_01",
+        filename="notes.pdf",
+        mime_type="application/pdf",
+        size_bytes=1024,
+    )
+    db_session.add_all([rec, att])
+    await db_session.commit()
+
+    # Query via thread UUID
+    res = await client.get(
+        f"/api/v1/threads/{thread.id}?account_id={account.id}",
+        headers=auth_headers,
+    )
+    assert res.status_code == 200
+    data = res.json()
+    assert data["id"] == str(thread.id)
+    assert len(data["messages"]) == 1
+    assert data["messages"][0]["recipients"][0]["name"] == "Bob"
+    assert data["messages"][0]["recipients"][0]["address"] == "bob@example.com"
+    assert data["messages"][0]["attachments"][0]["filename"] == "notes.pdf"
+
+    # Query via Gmail thread string ID
+    res2 = await client.get(
+        f"/api/v1/threads/th_12345?account_id={account.id}",
+        headers=auth_headers,
+    )
+    assert res2.status_code == 200
+    assert res2.json()["id"] == str(thread.id)

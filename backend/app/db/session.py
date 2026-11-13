@@ -46,7 +46,7 @@ if "sqlite" in db_url:
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA journal_mode=WAL")
         cursor.execute("PRAGMA synchronous=NORMAL")
-        cursor.execute("PRAGMA busy_timeout=5000")
+        cursor.execute("PRAGMA busy_timeout=30000")
         cursor.close()
 
 async_session_maker = async_sessionmaker(
@@ -54,6 +54,16 @@ async_session_maker = async_sessionmaker(
     class_=AsyncSession,
     expire_on_commit=False,
 )
+
+
+def is_sqlite() -> bool:
+    """Returns True if the active database is SQLite."""
+    return "sqlite" in settings.database_url.lower()
+
+
+def is_postgres() -> bool:
+    """Returns True if the active database is PostgreSQL."""
+    return "postgres" in settings.database_url.lower()
 
 
 async def init_db() -> None:
@@ -64,6 +74,25 @@ async def init_db() -> None:
 
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+
+        # Self-healing column migrations for existing databases
+        if "sqlite" in settings.database_url:
+            try:
+                table_check = await conn.execute(text("PRAGMA table_info(emails)"))
+                existing_cols = {row[1] for row in table_check.fetchall()}
+                if existing_cols:
+                    if "ai_enriched_at" not in existing_cols:
+                        await conn.execute(text("ALTER TABLE emails ADD COLUMN ai_enriched_at TIMESTAMP"))
+                    if "ai_confidence" not in existing_cols:
+                        await conn.execute(text("ALTER TABLE emails ADD COLUMN ai_confidence FLOAT"))
+            except Exception:
+                pass
+        elif is_postgres():
+            try:
+                await conn.execute(text("ALTER TABLE emails ADD COLUMN IF NOT EXISTS ai_enriched_at TIMESTAMPTZ"))
+                await conn.execute(text("ALTER TABLE emails ADD COLUMN IF NOT EXISTS ai_confidence FLOAT"))
+            except Exception:
+                pass
 
         # Initialize SQLite FTS5 Full-Text Search and auto-sync triggers
         if "sqlite" in settings.database_url:
@@ -133,6 +162,26 @@ async def init_db() -> None:
                     """
                 )
             )
+        elif is_postgres():
+            try:
+                await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+            except Exception:
+                pass
+            try:
+                await conn.execute(
+                    text(
+                        """
+                        CREATE INDEX IF NOT EXISTS ix_emails_fts ON emails 
+                        USING GIN (to_tsvector('english', 
+                            coalesce(subject, '') || ' ' || 
+                            coalesce(body_text, '') || ' ' || 
+                            coalesce(from_name, '') || ' ' || 
+                            coalesce(from_address, '')));
+                        """
+                    )
+                )
+            except Exception:
+                pass
 
 
 async def get_db() -> AsyncGenerator[AsyncSession, None]:

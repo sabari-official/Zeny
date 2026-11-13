@@ -4,6 +4,15 @@ import os
 import sys
 import uuid
 
+# When running as a production Windows GUI application without a console window (console=False),
+# standard streams might be detached unless piped. Safeguard against NoneType stream crashes.
+if sys.stdout is None:
+    sys.stdout = open(os.devnull, "w", encoding="utf-8")
+if sys.stderr is None:
+    sys.stderr = open(os.devnull, "w", encoding="utf-8")
+if sys.stdin is None:
+    sys.stdin = open(os.devnull, "r", encoding="utf-8")
+
 import uvicorn
 
 

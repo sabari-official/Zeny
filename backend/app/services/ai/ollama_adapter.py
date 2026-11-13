@@ -33,7 +33,7 @@ class OllamaService:
                     models = res.json().get("models", [])
                     return [m.get("name", "") for m in models if "name" in m]
         except Exception as e:
-            logger.warn("ollama_list_models_failed", error=str(e))
+            logger.warning("ollama_list_models_failed", error=str(e))
         return []
 
     @staticmethod

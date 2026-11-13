@@ -382,3 +382,189 @@ async def test_assistant_query_routes_to_gemini_when_cloud_allowed(
     finally:
         settings.ai_privacy_mode = orig_privacy
 
+
+@pytest.mark.asyncio
+async def test_executive_briefing_endpoint(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    db_session: AsyncSession,
+) -> None:
+    from backend.app.core.config import settings
+
+    user = AppUser(email="briefing_user@test.com")
+    db_session.add(user)
+    await db_session.commit()
+
+    account = GmailAccount(
+        user_id=user.id,
+        email_address="briefing_user@gmail.com",
+        profile_id=settings.local_profile_id,
+        status="active",
+    )
+    db_session.add(account)
+    await db_session.commit()
+
+    thread = EmailThread(
+        gmail_account_id=account.id,
+        gmail_thread_id="th_briefing_1",
+        subject_normalized="Server Alert",
+        last_message_at=datetime.now(UTC),
+    )
+    db_session.add(thread)
+    await db_session.commit()
+
+    email = Email(
+        gmail_account_id=account.id,
+        thread_id=thread.id,
+        gmail_message_id="msg_briefing_1",
+        internal_date=datetime.now(UTC),
+        from_name="Ops Alert",
+        from_address="ops@cloud.com",
+        subject="High CPU Alert",
+        snippet="CPU utilization reached 98% on worker-3.",
+        content_hash="hash_ops_1",
+        is_unread=True,
+        is_urgent=True,
+    )
+    db_session.add(email)
+    await db_session.commit()
+
+    response = await client.get(
+        f"/api/v1/assistant/briefing?account_id={account.id}",
+        headers=auth_headers,
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert "daily_tldr" in data
+    assert data["unread_count"] == 1
+    assert len(data["key_priorities"]) >= 1
+
+
+@pytest.mark.asyncio
+async def test_enrichment_worker_batch_processing(
+    db_session: AsyncSession,
+) -> None:
+    from backend.app.core.config import settings
+    from backend.app.services.ai.enrichment_worker import _process_batch
+
+    user = AppUser(email="enrich_user@test.com")
+    db_session.add(user)
+    await db_session.commit()
+
+    account = GmailAccount(
+        user_id=user.id,
+        email_address="enrich_user@gmail.com",
+        profile_id=settings.local_profile_id,
+        status="active",
+    )
+    db_session.add(account)
+    await db_session.commit()
+
+    thread = EmailThread(
+        gmail_account_id=account.id,
+        gmail_thread_id="th_enrich_1",
+        subject_normalized="Invoice #9901",
+        last_message_at=datetime.now(UTC),
+    )
+    db_session.add(thread)
+    await db_session.commit()
+
+    email = Email(
+        gmail_account_id=account.id,
+        thread_id=thread.id,
+        gmail_message_id="msg_enrich_1",
+        internal_date=datetime.now(UTC),
+        from_name="Billing Dept",
+        from_address="billing@vendor.com",
+        subject="Your Invoice #9901 is due",
+        snippet="Please pay the outstanding balance of $250.",
+        body_text="Invoice attached. Payment due by end of month.",
+        content_hash="hash_inv_9901",
+        ai_enriched_at=None,
+    )
+    db_session.add(email)
+    await db_session.commit()
+
+    # Process batch
+    await _process_batch([email.id], db_session=db_session)
+
+    await db_session.refresh(email)
+    assert email.ai_enriched_at is not None
+    assert email.ai_category == "finance_and_billing"
+    assert email.ai_confidence is not None
+
+
+@pytest.mark.asyncio
+async def test_assistant_agentic_action_proposal(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Tests that assistant generates agentic action proposals for drafting and tasks."""
+    from backend.app.core.config import settings
+
+    user = AppUser(email="agentic_user@test.com")
+    db_session.add(user)
+    await db_session.commit()
+
+    account = GmailAccount(
+        user_id=user.id,
+        email_address="agentic_user@gmail.com",
+        profile_id=settings.local_profile_id,
+        status="active",
+    )
+    db_session.add(account)
+    await db_session.commit()
+
+    thread = EmailThread(
+        gmail_account_id=account.id,
+        gmail_thread_id="th_agentic_1",
+        subject_normalized="Offer Proposal",
+        last_message_at=datetime.now(UTC),
+    )
+    db_session.add(thread)
+    await db_session.commit()
+
+    email = Email(
+        gmail_account_id=account.id,
+        thread_id=thread.id,
+        gmail_message_id="msg_agentic_1",
+        internal_date=datetime.now(UTC),
+        from_name="Hiring Team",
+        from_address="hr@company.com",
+        subject="Offer Proposal",
+        snippet="We are pleased to offer you the position.",
+        body_text="We are pleased to offer you the position of Principal Architect.",
+        content_hash="hash_agentic_1",
+    )
+    db_session.add(email)
+    await db_session.commit()
+
+    async def mock_reply_llm(**_: object) -> str:
+        return f"I have reviewed the offer [1]. Here is a proposed response: Thank you for the opportunity."
+
+    monkeypatch.setattr(
+        "backend.app.services.assistant.engine.ModelRouter.route_chat_query",
+        mock_reply_llm,
+    )
+
+    query_payload = {
+        "message": "Draft a reply to this email accepting the offer",
+        "context": {
+            "mode": "selected_email",
+            "account_ids": [str(account.id)],
+            "email_ids": [str(email.id)],
+        },
+        "privacy_mode": "local_only",
+    }
+
+    res = await client.post("/api/v1/assistant/query", json=query_payload, headers=auth_headers)
+    assert res.status_code == 200
+    data = res.json()
+    assert len(data["actions"]) >= 1
+    action = data["actions"][0]
+    assert action["action_type"] == "draft_reply"
+    assert action["payload"]["to"] == "hr@company.com"
+    assert "Offer Proposal" in action["payload"]["subject"]
+

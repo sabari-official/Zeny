@@ -61,3 +61,4 @@ export const useMailboxStore = create<MailboxState>((set) => ({
   setIsLoading: (loading) => set({ isLoading: loading }),
   setIsSyncing: (syncing) => set({ isSyncing: syncing }),
 }));
+

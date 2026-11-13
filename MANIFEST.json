@@ -31,7 +31,7 @@
     "manual-setup/06-local-development-and-verification.md",
     "manual-setup/07-build-installer-and-release.md",
     "manual-setup/08-troubleshooting.md",
-    "package.json.template",
+    "apps/desktop/package.json",
     "pyproject.toml",
     "requirements.txt",
     "schemas/assistant-query.schema.json",

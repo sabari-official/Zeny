@@ -106,7 +106,7 @@ class TaskExtractionService:
             for d_pat in DEADLINE_PATTERNS:
                 m = d_pat.search(text)
                 if m:
-                    raw_date_str = m.group(1).strip()
+                    raw_date_str = m.group(1).strip()[:60]
                     evidence_str = m.group(0).strip()
                     try:
                         # Attempt safe bounded date parsing
