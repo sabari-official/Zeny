@@ -76,21 +76,45 @@ async def init_db() -> None:
         await conn.run_sync(Base.metadata.create_all)
 
         # Self-healing column migrations for existing databases
+        email_columns_sqlite = [
+            ("ai_category", "VARCHAR(50)"),
+            ("ai_subcategory", "VARCHAR(50)"),
+            ("ai_priority", "VARCHAR(20)"),
+            ("ai_intent", "VARCHAR(255)"),
+            ("ai_summary", "TEXT"),
+            ("is_urgent", "BOOLEAN DEFAULT 0"),
+            ("needs_reply_soon", "BOOLEAN DEFAULT 0"),
+            ("is_action_required", "BOOLEAN DEFAULT 0"),
+            ("ai_enriched_at", "TIMESTAMP"),
+            ("ai_confidence", "FLOAT"),
+        ]
+        email_columns_postgres = [
+            ("ai_category", "VARCHAR(50)"),
+            ("ai_subcategory", "VARCHAR(50)"),
+            ("ai_priority", "VARCHAR(20)"),
+            ("ai_intent", "VARCHAR(255)"),
+            ("ai_summary", "TEXT"),
+            ("is_urgent", "BOOLEAN DEFAULT FALSE"),
+            ("needs_reply_soon", "BOOLEAN DEFAULT FALSE"),
+            ("is_action_required", "BOOLEAN DEFAULT FALSE"),
+            ("ai_enriched_at", "TIMESTAMPTZ"),
+            ("ai_confidence", "FLOAT"),
+        ]
+
         if "sqlite" in settings.database_url:
             try:
                 table_check = await conn.execute(text("PRAGMA table_info(emails)"))
                 existing_cols = {row[1] for row in table_check.fetchall()}
                 if existing_cols:
-                    if "ai_enriched_at" not in existing_cols:
-                        await conn.execute(text("ALTER TABLE emails ADD COLUMN ai_enriched_at TIMESTAMP"))
-                    if "ai_confidence" not in existing_cols:
-                        await conn.execute(text("ALTER TABLE emails ADD COLUMN ai_confidence FLOAT"))
+                    for col_name, col_type in email_columns_sqlite:
+                        if col_name not in existing_cols:
+                            await conn.execute(text(f"ALTER TABLE emails ADD COLUMN {col_name} {col_type}"))
             except Exception:
                 pass
         elif is_postgres():
             try:
-                await conn.execute(text("ALTER TABLE emails ADD COLUMN IF NOT EXISTS ai_enriched_at TIMESTAMPTZ"))
-                await conn.execute(text("ALTER TABLE emails ADD COLUMN IF NOT EXISTS ai_confidence FLOAT"))
+                for col_name, col_type in email_columns_postgres:
+                    await conn.execute(text(f"ALTER TABLE emails ADD COLUMN IF NOT EXISTS {col_name} {col_type}"))
             except Exception:
                 pass
 

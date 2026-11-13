@@ -48,8 +48,8 @@ Zeny v0.1.0 is the inaugural production release of the local-first, privacy-resp
 
 | Asset | File Size | SHA-256 Checksum |
 | :--- | :--- | :--- |
-| **`Zeny_0.1.0_x64-setup.exe`** | 54.03 MiB (56,656,597 bytes) | `85C42980E021C999DBD888825841A76DEB78CFA62F82990E0E77F6E890A53814` |
-| **`Zeny.exe`** | 14.59 MiB (15,303,680 bytes) | `5D025FF82DC31424BA16FCBBAD01997A5F63AB015F532CBB3A851AEAE6B0144E` |
+| **`Zeny_0.1.0_x64-setup.exe`** | 54.03 MiB (56,656,597 bytes) | `40B17B76ACCD4FF7903F191881DCE57E320764C305F56242FD5A49F7D85CA179` |
+| **`Zeny.exe`** | 14.59 MiB (15,303,680 bytes) | `028672A921A52AD8325140A09B38173800343FC8BC7F30F27BE52319E9AE513B` |
 
 ---
 
@@ -69,3 +69,4 @@ Zeny v0.1.0 is the inaugural production release of the local-first, privacy-resp
 2. Follow the NSIS setup wizard (installs to `%LOCALAPPDATA%\Programs\Zeny` with Start Menu & Desktop shortcuts).
 3. Launch Zeny and authenticate your Gmail account via secure OAuth.
 4. Use `?` at any time to explore keyboard shortcuts.
+
