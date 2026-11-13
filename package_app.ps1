@@ -39,6 +39,10 @@ if ($LASTEXITCODE -eq 0) {
     if (Test-Path "src-tauri\target\release\gmail-ai-agent.exe") {
         Copy-Item "src-tauri\target\release\gmail-ai-agent.exe" -Destination "src-tauri\target\release\Zeny.exe" -Force
     }
+    if (Test-Path "src-tauri\binaries\aura_backend-x86_64-pc-windows-msvc.exe") {
+        Copy-Item "src-tauri\binaries\aura_backend-x86_64-pc-windows-msvc.exe" -Destination "src-tauri\target\release\aura_backend.exe" -Force
+        Copy-Item "src-tauri\binaries\aura_backend-x86_64-pc-windows-msvc.exe" -Destination "src-tauri\target\release\aura_backend-x86_64-pc-windows-msvc.exe" -Force
+    }
 
     & "$PSScriptRoot\scripts\create_shortcut.ps1"
 
