@@ -80,7 +80,14 @@ export interface EmailItem {
   body_text?: string | null;
   body_html_sanitized?: string | null;
   recipients?: Array<{ type: string; name: string | null; address: string }>;
-  attachments?: Array<{ id: string; filename: string; mime_type: string; size_bytes: number }>;
+  attachments?: Array<{
+    id: string;
+    filename: string;
+    mime_type: string;
+    size_bytes: number;
+    download_status?: string;
+    is_cached?: boolean;
+  }>;
   category?: "primary" | "promotions" | "social" | "updates";
   is_new?: boolean;
   classification?: AIClassificationMetadata;
@@ -143,7 +150,14 @@ export interface ThreadMessageItem {
   body_text?: string | null;
   body_html_sanitized?: string | null;
   recipients?: Array<{ type: string; name: string | null; address: string }>;
-  attachments?: Array<{ id: string; filename: string; mime_type: string; size_bytes: number }>;
+  attachments?: Array<{
+    id: string;
+    filename: string;
+    mime_type: string;
+    size_bytes: number;
+    download_status?: string;
+    is_cached?: boolean;
+  }>;
 }
 
 export interface ThreadResponse {

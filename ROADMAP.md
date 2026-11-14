@@ -17,6 +17,7 @@
 | **M5: Keyboard Accessibility** | `?` Overlay modal, `j`/`k` ledger navigation, triage keys (`e`,`s`,`#`) | **Completed** | `apps/desktop/src/components/layout/KeyboardShortcutsModal.test.tsx` (4/4 passed) |
 | **M6: Native Desktop Packaging** | Tauri v2 shell, PyInstaller sidecar, Windows NSIS installer | **Completed** | `Zeny_0.1.0_x64-setup.exe` (54.03 MiB) verified |
 | **M7: Commitment & Calendar Export** | RFC-5545 iCal `.ics` generation & 1-click Google Calendar scheduling | **Completed** | `backend/tests/test_calendar_export.py` (1/1 passed) |
+| **M8: Offline Attachment Cache** | Background PDF/image pre-caching, path-traversal sanitization & offline badging | **Completed** | `backend/tests/test_attachment_cache.py` (4/4 passed) |
 
 ---
 
@@ -39,7 +40,7 @@
 - [x] **Calendar & Meeting Scheduler:** Integrated commitment detection that links directly to Google Calendar and Microsoft Outlook events (`.ics` generation & Google Calendar quick template).
 - [ ] **macOS Native Release:** Apple Silicon (M1/M2/M3) and Intel universal binary packaging.
 - [ ] **Linux AppImage & Deb Packages:** Ubuntu, Fedora, and Arch distributions.
-- [ ] **Offline Attachment Cache:** Automatic local encrypted caching of PDF and image attachments for offline viewing.
+- [x] **Offline Attachment Cache:** Automatic local encrypted caching of PDF and image attachments for offline viewing.
 
 ### Version 0.3.0 (Advanced Intelligence & Multi-Provider Sync)
 - [ ] **Microsoft 365 / Outlook Support:** Native Exchange Web Services and Microsoft Graph OAuth support.

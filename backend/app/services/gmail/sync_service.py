@@ -474,7 +474,7 @@ async def fetch_and_ingest_messages(
         # Parse text/HTML body & attachments
         parsed_payload = parse_gmail_payload(payload)
 
-        await ingest_email_record(
+        ingested_email = await ingest_email_record(
             session=db,
             account_id=account.id,
             gmail_message_id=gmail_msg_id,
@@ -491,6 +491,20 @@ async def fetch_and_ingest_messages(
             attachments=parsed_payload["attachments"],
         )
         ingested_count += 1
+
+        # Automatically pre-cache unread/priority documents (PDFs & images) for offline access
+        if parsed_payload.get("attachments") and ingested_email:
+            try:
+                from backend.app.services.gmail.attachment_cache import precache_attachments_for_email
+
+                await precache_attachments_for_email(
+                    account_id=account.id,
+                    email=ingested_email,
+                    db=db,
+                    creds=creds,
+                )
+            except Exception:
+                pass
 
     # Update checkpoint
     now_utc = datetime.now(UTC)

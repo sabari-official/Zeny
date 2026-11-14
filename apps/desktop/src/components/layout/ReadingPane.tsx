@@ -524,7 +524,18 @@ export const ReadingPane: React.FC<ReadingPaneProps> = ({
                               className="max-w-full rounded-xl border border-border bg-card px-3 py-2 text-xs flex items-center justify-between gap-4"
                             >
                               <div>
-                                <div className="truncate font-semibold text-foreground">{att.filename || "Attachment"}</div>
+                                <div className="flex items-center gap-1.5 truncate">
+                                  <span className="font-semibold text-foreground truncate">{att.filename || "Attachment"}</span>
+                                  {(att.is_cached || att.download_status === "downloaded") && (
+                                    <span
+                                      className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-mono uppercase tracking-wider bg-emerald-500/10 text-emerald-500 border border-emerald-500/20"
+                                      title="Cached locally for offline access"
+                                    >
+                                      <CheckCircle2 className="w-2.5 h-2.5" />
+                                      <span>Offline</span>
+                                    </span>
+                                  )}
+                                </div>
                                 <div className="text-[10px] text-muted-foreground">
                                   {att.mime_type || "Unknown type"} · {Math.max(0, att.size_bytes).toLocaleString()} bytes
                                 </div>
@@ -612,7 +623,18 @@ export const ReadingPane: React.FC<ReadingPaneProps> = ({
                       className="max-w-full rounded-xl border border-border bg-card px-3 py-2 text-xs flex items-center justify-between gap-4"
                     >
                       <div>
-                        <div className="truncate font-semibold text-foreground">{attachment.filename || "Unnamed attachment"}</div>
+                        <div className="flex items-center gap-1.5 truncate">
+                          <span className="font-semibold text-foreground truncate">{attachment.filename || "Unnamed attachment"}</span>
+                          {(attachment.is_cached || attachment.download_status === "downloaded") && (
+                            <span
+                              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-mono uppercase tracking-wider bg-emerald-500/10 text-emerald-500 border border-emerald-500/20"
+                              title="Cached locally for offline access"
+                            >
+                              <CheckCircle2 className="w-2.5 h-2.5" />
+                              <span>Offline</span>
+                            </span>
+                          )}
+                        </div>
                         <div className="text-[10px] text-muted-foreground">
                           {attachment.mime_type || "Unknown type"} · {Math.max(0, attachment.size_bytes).toLocaleString()} bytes
                         </div>

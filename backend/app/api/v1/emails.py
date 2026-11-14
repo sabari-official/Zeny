@@ -491,6 +491,8 @@ async def get_email(
                 "filename": a.filename,
                 "mime_type": a.mime_type,
                 "size_bytes": a.size_bytes,
+                "download_status": a.download_status,
+                "is_cached": a.download_status == "downloaded" and bool(a.local_storage_ref),
             }
             for a in email.attachments
         ],
@@ -551,6 +553,7 @@ async def get_thread(
                         "mime_type": att.mime_type,
                         "size_bytes": att.size_bytes,
                         "download_status": att.download_status,
+                        "is_cached": att.download_status == "downloaded" and bool(att.local_storage_ref),
                     }
                     for att in (m.attachments or [])
                 ],
@@ -567,16 +570,10 @@ async def download_email_attachment(
     account_id: uuid.UUID = Query(..., description="Required Gmail account ID boundary"),
     db: AsyncSession = Depends(get_db),
 ):
-    """Downloads or streams attachment binary from disk or Gmail API."""
-    import base64
+    """Downloads or streams attachment binary from disk or Gmail API with automatic caching."""
     from fastapi.responses import Response
     from backend.app.models.email import EmailAttachment
-    from backend.app.models.account import OAuthCredential
-    from backend.app.core.keyring_vault import KeyringVault
-    from backend.app.services.gmail.auth import decrypt_secret
-    from backend.app.services.gmail.sync_service import _load_client_credentials
-    from google.oauth2.credentials import Credentials
-    from googleapiclient.discovery import build
+    from backend.app.services.gmail.attachment_cache import fetch_and_cache_attachment
 
     if await get_profile_account(db, account_id) is None:
         raise NotFoundError("Account not found.")
@@ -596,65 +593,12 @@ async def download_email_attachment(
     if not attachment:
         raise NotFoundError("Attachment not found.")
 
-    # Check local cache first with path-traversal prevention and character sanitization
-    import re
-    from pathlib import PurePath
-
-    cache_dir = settings.app_data_dir / "attachments"
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    raw_name = PurePath(attachment.filename or "attachment.bin").name
-    safe_disk_name = re.sub(r'[\\/*?:"<>|\s]+', "_", raw_name) or "attachment.bin"
-    cache_file = cache_dir / f"{attachment.id}_{safe_disk_name}"
-
-    if cache_file.exists():
-        content = cache_file.read_bytes()
-    else:
-        cred = await db.scalar(
-            select(OAuthCredential).where(OAuthCredential.gmail_account_id == account_id)
-        )
-        if not cred or not cred.encrypted_refresh_token:
-            raise NotFoundError("Account credentials unavailable for attachment fetch.")
-
-        client_id, client_secret = _load_client_credentials()
-        refresh_token = KeyringVault.retrieve_token(account_id, fallback_encrypted=cred.encrypted_refresh_token)
-        access_token = decrypt_secret(cred.encrypted_access_token) if cred.encrypted_access_token else None
-
-        creds = Credentials(
-            token=access_token,
-            refresh_token=refresh_token,
-            token_uri="https://oauth2.googleapis.com/token",
-            client_id=client_id,
-            client_secret=client_secret,
-            scopes=["https://www.googleapis.com/auth/gmail.readonly"],
-        )
-
-        def _fetch_attachment():
-            if creds.expiry is None or creds.expired:
-                try:
-                    from functools import partial
-                    from google.auth.transport.requests import Request
-                    creds.refresh(partial(Request(), timeout=10))
-                except Exception:
-                    pass
-            service = build("gmail", "v1", credentials=creds)
-            return service.users().messages().attachments().get(
-                userId="me",
-                messageId=email.gmail_message_id,
-                id=attachment.gmail_attachment_id,
-            ).execute()
-
-        res = await asyncio.to_thread(_fetch_attachment)
-        raw_data = res.get("data", "")
-        padded = raw_data + "=" * (-len(raw_data) % 4)
-        content = base64.urlsafe_b64decode(padded)
-        # Cache for offline access
-        try:
-            cache_file.write_bytes(content)
-            attachment.local_storage_ref = str(cache_file)
-            attachment.download_status = "downloaded"
-            await db.commit()
-        except Exception:
-            pass
+    content = await fetch_and_cache_attachment(
+        account_id=account_id,
+        email=email,
+        attachment=attachment,
+        db=db,
+    )
 
     safe_filename = attachment.filename.replace('"', "").replace("\n", "").replace("\r", "")
     return Response(
