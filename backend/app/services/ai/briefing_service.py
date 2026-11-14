@@ -206,11 +206,15 @@ class BriefingService:
                     "subject": e.subject or "(No Subject)",
                     "action_summary": e.ai_intent or e.snippet or "Action needed on this conversation.",
                 })
-            if e.ai_category == "finance_and_billing" and len(financial) < 3:
+            if (e.ai_category == "finance_and_billing" or any(k in (e.subject or "").lower() for k in ["invoice", "receipt", "payment", "bill"])) and len(financial) < 3:
+                # Extract currency amount if present
+                full_fin_text = f"{e.subject or ''} {e.snippet or ''}"
+                amt_match = re.search(r"([$€£₹]\s*[\d,]+(?:\.\d{2})?|[\d,]+(?:\.\d{2})?\s*(?:USD|EUR|INR|GBP))", full_fin_text, re.IGNORECASE)
+                amount_str = f"Amount: {amt_match.group(0)}" if amt_match else "Payment / Invoice notice"
                 financial.append({
                     "email_id": str(e.id),
                     "subject": e.subject or "Billing update",
-                    "amount_or_details": e.snippet or "Invoice or receipt update received.",
+                    "amount_or_details": f"{amount_str} — {e.snippet or 'Statement received'}",
                 })
 
         return {

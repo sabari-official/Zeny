@@ -15,6 +15,7 @@ import {
   MailOpen,
   Send,
   Download,
+  Calendar,
   ChevronDown,
   ChevronUp,
 } from "lucide-react";
@@ -45,6 +46,26 @@ export const ReadingPane: React.FC<ReadingPaneProps> = ({
   const [expandedMap, setExpandedMap] = useState<Record<string, boolean>>({});
   const [isLoadingThread, setIsLoadingThread] = useState(false);
   const [isGeneratingDraft, setIsGeneratingDraft] = useState(false);
+  const [isCalendarLoading, setIsCalendarLoading] = useState(false);
+
+  const handleAddToCalendar = async () => {
+    if (!email?.account_id || !email?.id) return;
+    setIsCalendarLoading(true);
+    try {
+      const res = await secureFetch<{
+        title: string;
+        google_calendar_url: string;
+        ics_download_url: string;
+      }>(`/accounts/${encodeURIComponent(email.account_id)}/emails/${encodeURIComponent(email.id)}/calendar-event`);
+      if (res.ok && res.data?.google_calendar_url) {
+        window.open(res.data.google_calendar_url, "_blank", "noopener,noreferrer");
+      }
+    } catch {
+      // Graceful error fallback
+    } finally {
+      setIsCalendarLoading(false);
+    }
+  };
 
   useEffect(() => {
     if (!email?.thread_id || !email?.account_id) {
@@ -261,6 +282,16 @@ export const ReadingPane: React.FC<ReadingPaneProps> = ({
                 <span>Reply</span>
               </button>
             )}
+            <button
+              type="button"
+              onClick={handleAddToCalendar}
+              disabled={isCalendarLoading}
+              className="p-2 text-muted-foreground hover:text-primary rounded-lg hover:bg-muted transition-colors cursor-pointer"
+              title="Add commitment to Google Calendar / iCal"
+              aria-label="Add to Calendar"
+            >
+              <Calendar className={`h-4 w-4 ${isCalendarLoading ? "animate-spin" : ""}`} />
+            </button>
             {onAskAssistantAboutEmail && (
               <button
                 type="button"

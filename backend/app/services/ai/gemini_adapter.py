@@ -18,9 +18,9 @@ class GeminiCloudAdapter:
     @staticmethod
     async def generate_chat(
         messages: list[dict[str, str]],
-        model: str = "gemini-2.5-flash",
+        model: str = "gemini-flash-latest",
     ) -> str:
-        """Invokes Gemini 2.5 Flash via official google-genai SDK."""
+        """Invokes Gemini Flash via official google-genai SDK."""
         api_key = settings.gemini_api_key or os.getenv("GEMINI_API_KEY")
         if not api_key:
             raise AppError(
@@ -58,7 +58,7 @@ class GeminiCloudAdapter:
             def _call_gemini() -> str:
                 # Primary requested model with graceful fallback to active production flash models
                 candidate_models = [model]
-                for fallback in ["gemini-flash-latest", "gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-3.5-flash"]:
+                for fallback in ["gemini-flash-latest", "gemini-flash-lite-latest", "gemini-2.0-flash", "gemini-1.5-flash"]:
                     if fallback not in candidate_models:
                         candidate_models.append(fallback)
 

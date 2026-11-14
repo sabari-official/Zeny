@@ -1,7 +1,7 @@
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -662,5 +662,148 @@ async def download_email_attachment(
         media_type=attachment.mime_type or "application/octet-stream",
         headers={
             "Content-Disposition": f'attachment; filename="{safe_filename}"',
+        },
+    )
+
+
+class CalendarEventResponse(BaseModel):
+    title: str
+    description: str | None
+    start_time: str
+    end_time: str
+    google_calendar_url: str
+    ics_download_url: str
+
+
+@router.get("/accounts/{account_id}/emails/{email_id}/calendar-event", response_model=CalendarEventResponse)
+async def get_email_calendar_event(
+    account_id: uuid.UUID,
+    email_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+) -> CalendarEventResponse:
+    """Extracts or derives a calendar commitment from an email for Google Calendar and iCal sync."""
+    import urllib.parse
+    from datetime import datetime, timedelta, UTC
+    from backend.app.models.tasks import ActionItem
+
+    if await get_profile_account(db, account_id) is None:
+        raise NotFoundError("Account not found.")
+
+    email = await db.scalar(
+        select(Email).where(Email.id == email_id, Email.gmail_account_id == account_id)
+    )
+    if not email:
+        raise NotFoundError("Email not found.")
+
+    # Check for linked task with explicit due date
+    linked_task = await db.scalar(
+        select(ActionItem).where(
+            ActionItem.source_email_id == email_id,
+            ActionItem.due_at.is_not(None),
+        ).order_by(ActionItem.created_at.desc())
+    )
+
+    now = datetime.now(UTC)
+    if linked_task and linked_task.due_at:
+        start_dt = linked_task.due_at
+    else:
+        # Default event to next business day at 10:00 AM UTC
+        start_dt = now + timedelta(days=1)
+        start_dt = start_dt.replace(hour=10, minute=0, second=0, microsecond=0)
+
+    end_dt = start_dt + timedelta(hours=1)
+
+    title = f"Follow-up: {email.subject or 'Email review'}"
+    description = (
+        f"Context from: {email.from_name or email.from_address}\n\n"
+        f"Summary: {email.ai_summary or email.snippet or ''}\n\n"
+        f"Zeny Reference ID: {email.id}"
+    )
+
+    # Format for Google Calendar (YYYYMMDDTHHMMSSZ)
+    fmt = "%Y%m%dT%H%M%SZ"
+    dates_param = f"{start_dt.strftime(fmt)}/{end_dt.strftime(fmt)}"
+    params = {
+        "action": "TEMPLATE",
+        "text": title,
+        "dates": dates_param,
+        "details": description,
+    }
+    gcal_url = f"https://calendar.google.com/calendar/render?{urllib.parse.urlencode(params)}"
+    ics_url = f"/api/v1/accounts/{account_id}/emails/{email_id}/calendar-event/ics"
+
+    return CalendarEventResponse(
+        title=title,
+        description=description,
+        start_time=start_dt.isoformat(),
+        end_time=end_dt.isoformat(),
+        google_calendar_url=gcal_url,
+        ics_download_url=ics_url,
+    )
+
+
+@router.get("/accounts/{account_id}/emails/{email_id}/calendar-event/ics")
+async def download_email_calendar_ics(
+    account_id: uuid.UUID,
+    email_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    """Generates an RFC-5545 compliant .ics calendar event file for Apple Calendar / Outlook / Thunderbird."""
+    import re
+    from datetime import datetime, timedelta, UTC
+    from backend.app.models.tasks import ActionItem
+
+    if await get_profile_account(db, account_id) is None:
+        raise NotFoundError("Account not found.")
+
+    email = await db.scalar(
+        select(Email).where(Email.id == email_id, Email.gmail_account_id == account_id)
+    )
+    if not email:
+        raise NotFoundError("Email not found.")
+
+    linked_task = await db.scalar(
+        select(ActionItem).where(
+            ActionItem.source_email_id == email_id,
+            ActionItem.due_at.is_not(None),
+        ).order_by(ActionItem.created_at.desc())
+    )
+
+    now = datetime.now(UTC)
+    if linked_task and linked_task.due_at:
+        start_dt = linked_task.due_at
+    else:
+        start_dt = now + timedelta(days=1)
+        start_dt = start_dt.replace(hour=10, minute=0, second=0, microsecond=0)
+
+    end_dt = start_dt + timedelta(hours=1)
+    fmt = "%Y%m%dT%H%M%SZ"
+
+    clean_summary = re.sub(r"[\r\n]+", " ", email.subject or "Email Review").replace(";", r"\;").replace(",", r"\,")
+    clean_desc = re.sub(r"[\r\n]+", r"\n", email.snippet or "Scheduled in Zeny").replace(";", r"\;").replace(",", r"\,")
+
+    ics_body = (
+        "BEGIN:VCALENDAR\r\n"
+        "VERSION:2.0\r\n"
+        "PRODID:-//Zeny//Zeny Desktop Mail v0.2.0//EN\r\n"
+        "CALSCALE:GREGORIAN\r\n"
+        "METHOD:PUBLISH\r\n"
+        "BEGIN:VEVENT\r\n"
+        f"UID:{email.id}@zeny.local\r\n"
+        f"DTSTAMP:{now.strftime(fmt)}\r\n"
+        f"DTSTART:{start_dt.strftime(fmt)}\r\n"
+        f"DTEND:{end_dt.strftime(fmt)}\r\n"
+        f"SUMMARY:{clean_summary}\r\n"
+        f"DESCRIPTION:{clean_desc}\r\n"
+        "STATUS:CONFIRMED\r\n"
+        "END:VEVENT\r\n"
+        "END:VCALENDAR\r\n"
+    )
+
+    return Response(
+        content=ics_body.encode("utf-8"),
+        media_type="text/calendar",
+        headers={
+            "Content-Disposition": f'attachment; filename="event_{email.id}.ics"',
         },
     )
