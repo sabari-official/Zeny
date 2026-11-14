@@ -16,6 +16,7 @@
 | **M4: Hybrid AI Intelligence** | Gemini Flash latest, Ollama local fallback, heuristic rule engine | **Completed** | `backend/tests/test_model_router_and_privacy.py` (4/4 passed) |
 | **M5: Keyboard Accessibility** | `?` Overlay modal, `j`/`k` ledger navigation, triage keys (`e`,`s`,`#`) | **Completed** | `apps/desktop/src/components/layout/KeyboardShortcutsModal.test.tsx` (4/4 passed) |
 | **M6: Native Desktop Packaging** | Tauri v2 shell, PyInstaller sidecar, Windows NSIS installer | **Completed** | `Zeny_0.1.0_x64-setup.exe` (54.03 MiB) verified |
+| **M7: Commitment & Calendar Export** | RFC-5545 iCal `.ics` generation & 1-click Google Calendar scheduling | **Completed** | `backend/tests/test_calendar_export.py` (1/1 passed) |
 
 ---
 
@@ -35,6 +36,7 @@
 ## 3. Future Roadmap
 
 ### Version 0.2.0 (Cross-Platform & Offline Cache Expansion)
+- [x] **Calendar & Meeting Scheduler:** Integrated commitment detection that links directly to Google Calendar and Microsoft Outlook events (`.ics` generation & Google Calendar quick template).
 - [ ] **macOS Native Release:** Apple Silicon (M1/M2/M3) and Intel universal binary packaging.
 - [ ] **Linux AppImage & Deb Packages:** Ubuntu, Fedora, and Arch distributions.
 - [ ] **Offline Attachment Cache:** Automatic local encrypted caching of PDF and image attachments for offline viewing.
@@ -42,7 +44,6 @@
 ### Version 0.3.0 (Advanced Intelligence & Multi-Provider Sync)
 - [ ] **Microsoft 365 / Outlook Support:** Native Exchange Web Services and Microsoft Graph OAuth support.
 - [ ] **Custom Local Embeddings:** One-click in-app download and management of embedded Hugging Face embedding models without requiring an external Ollama installation.
-- [ ] **Calendar & Meeting Scheduler:** Integrated commitment detection that links directly to Google Calendar and Microsoft Outlook events.
 
 ### Version 1.0.0 (Enterprise Fleet Management)
 - [ ] **Corporate EV Code Signing:** Extended Validation hardware token certificate attestation for zero-warning Windows SmartScreen launches.
