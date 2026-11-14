@@ -539,6 +539,22 @@ async def fetch_and_ingest_messages(
             job.scope_json = updated_scope
 
     await db.commit()
+
+    try:
+        from backend.app.services.audit.audit_service import record_audit_event
+
+        await record_audit_event(
+            db,
+            action="mailbox.sync_completed",
+            target_type="mailbox",
+            target_id=str(account.email_address),
+            result=f"{ingested_count} synced",
+            actor="sync_engine",
+            safe_metadata={"ingested_count": ingested_count},
+        )
+    except Exception:
+        pass
+
     logger.info(
         "sync_completed",
         account_id=str(account.id),

@@ -50,6 +50,21 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         from backend.app.db.session import init_db
         await init_db()
         logger.info("database_initialized")
+
+        if settings.app_env != "test":
+            from backend.app.db.session import async_session_factory
+            from backend.app.services.audit.audit_service import record_audit_event
+
+            async with async_session_factory() as startup_db:
+                await record_audit_event(
+                    startup_db,
+                    action="system.startup",
+                    target_type="system",
+                    target_id="daemon",
+                    result="active",
+                    actor="system",
+                    safe_metadata={"env": settings.app_env, "version": "0.1.0"},
+                )
     except Exception as exc:
         logger.error("database_init_failed", error=str(exc))
     logger.info(

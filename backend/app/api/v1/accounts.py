@@ -219,7 +219,21 @@ async def start_oauth_flow_and_authorize(
     """Connects a Gmail account. Import remains a separate explicit action."""
     from backend.app.services.gmail.sync_service import authorize_account_flow
 
-    return await authorize_account_flow(db=db)
+    res = await authorize_account_flow(db=db)
+    try:
+        from backend.app.services.audit.audit_service import record_audit_event
+
+        await record_audit_event(
+            db,
+            action="account.oauth_authorized",
+            target_type="account",
+            target_id=res.get("email_address", "google_oauth"),
+            result="success",
+            actor="user",
+        )
+    except Exception:
+        pass
+    return res
 
 
 @router.post("/sync_all")
@@ -254,6 +268,22 @@ async def sync_all_accounts_endpoint(
                     "error": "SYNC_FAILED",
                 }
             )
+
+    try:
+        from backend.app.services.audit.audit_service import record_audit_event
+
+        await record_audit_event(
+            db,
+            action="mailbox.sync_batch",
+            target_type="mailbox",
+            target_id=f"{len(results)}_accounts",
+            result="completed",
+            actor="user",
+            safe_metadata={"accounts_count": len(results)},
+        )
+    except Exception:
+        pass
+
     return {"results": results}
 
 
@@ -292,6 +322,21 @@ async def disconnect_account(
         await db.delete(cred)
 
     await db.commit()
+
+    try:
+        from backend.app.services.audit.audit_service import record_audit_event
+
+        await record_audit_event(
+            db,
+            action="account.disconnected",
+            target_type="account",
+            target_id=str(acc.email_address or account_id),
+            result="revoked",
+            actor="user",
+        )
+    except Exception:
+        pass
+
     # Do not hold a database transaction open during the network request.
     provider_revoked = await revoke_google_token(token_to_revoke) if token_to_revoke else False
     return {

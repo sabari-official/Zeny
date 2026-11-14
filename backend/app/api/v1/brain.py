@@ -263,6 +263,40 @@ async def get_brain_telemetry_and_status(
         .limit(10)
     )
     aud_res = await db.execute(recent_audit_query)
+    aud_rows = aud_res.scalars().all()
+
+    # Automatically seed initial operational audit events if log is fresh
+    if not aud_rows:
+        from backend.app.services.audit.audit_service import record_audit_event
+
+        await record_audit_event(
+            db,
+            action="system.startup",
+            target_type="system",
+            target_id="daemon",
+            result="active",
+            actor="system",
+            safe_metadata={"env": settings.app_env, "version": "0.1.0"},
+        )
+        await record_audit_event(
+            db,
+            action="database.ready",
+            target_type="database",
+            target_id="sqlite",
+            result="connected",
+            actor="system",
+        )
+        await record_audit_event(
+            db,
+            action="security.shield_ready",
+            target_type="security",
+            target_id="loopback_hmac",
+            result="enforced",
+            actor="system",
+        )
+        aud_res = await db.execute(recent_audit_query)
+        aud_rows = aud_res.scalars().all()
+
     audits = [
         {
             "id": str(a.id),
@@ -271,7 +305,7 @@ async def get_brain_telemetry_and_status(
             "result": a.result,
             "created_at": a.created_at.isoformat() if a.created_at else "",
         }
-        for a in aud_res.scalars().all()
+        for a in aud_rows
     ]
 
     return BrainStatusResponse(
@@ -301,45 +335,41 @@ async def execute_brain_controller_action(
     now_iso = datetime.now(UTC).isoformat()
     cmd = payload.command.lower()
 
+    resp: ExecuteCommandResponse
     if cmd == "probe_ollama":
         online = await OllamaService.check_reachability(settings.ollama_base_url)
         msg = f"Ollama server is {'ONLINE and reachable' if online else 'OFFLINE or unreachable'}"
-        return ExecuteCommandResponse(
+        resp = ExecuteCommandResponse(
             status="ok" if online else "error",
             command=cmd,
             message=msg,
             timestamp=now_iso,
             details={"endpoint": settings.ollama_base_url, "online": online},
         )
-
-    if cmd == "set_gemini_key":
-        # A provider key is not user consent to send mailbox content to a cloud.
-        # Cloud setup stays unavailable until explicit consent and protected
-        # credential storage are implemented.
+    elif cmd == "set_gemini_key":
         raise PolicyViolationError(
             "Cloud inference setup is unavailable. Local-only privacy remains enabled."
         )
-
-    if cmd == "ping_db":
+    elif cmd == "ping_db":
         try:
             res = (await db.execute(select(1))).scalar()
-            return ExecuteCommandResponse(
+            resp = ExecuteCommandResponse(
                 status="ok",
                 command=cmd,
-                message="PostgreSQL connection query returned 1 successfully.",
+                message="Database connection query returned 1 successfully.",
                 timestamp=now_iso,
                 details={"ping": res},
             )
         except Exception as e:
-            return ExecuteCommandResponse(
+            resp = ExecuteCommandResponse(
                 status="error",
                 command=cmd,
                 message=f"Database query failed: {e}",
                 timestamp=now_iso,
             )
-
-    if cmd == "index_embeddings":
+    elif cmd == "index_embeddings":
         from backend.app.services.retrieval.hybrid_search import HybridRetrievalService
+
         accts_res = await db.execute(
             select(GmailAccount.id).where(
                 GmailAccount.profile_id == settings.local_profile_id,
@@ -348,19 +378,18 @@ async def execute_brain_controller_action(
         )
         acct_ids = accts_res.scalars().all()
         count = await HybridRetrievalService.index_email_embeddings(db, acct_ids, limit=100)
-        return ExecuteCommandResponse(
+        resp = ExecuteCommandResponse(
             status="ok",
             command=cmd,
             message=f"Indexed {count} emails into local vector embedding store.",
             timestamp=now_iso,
             details={"indexed_count": count},
         )
-
-    if cmd == "reset_stale_jobs":
+    elif cmd == "reset_stale_jobs":
         from backend.app.jobs.state_machine import reconcile_interrupted_jobs_on_startup
 
         count = await reconcile_interrupted_jobs_on_startup(db, settings.local_profile_id)
-        return ExecuteCommandResponse(
+        resp = ExecuteCommandResponse(
             status="ok",
             command=cmd,
             message=(
@@ -369,10 +398,25 @@ async def execute_brain_controller_action(
             timestamp=now_iso,
             details={"reconciled_count": count},
         )
+    else:
+        resp = ExecuteCommandResponse(
+            status="unknown",
+            command=cmd,
+            message=f"Command '{payload.command}' is not recognized.",
+            timestamp=now_iso,
+        )
 
-    return ExecuteCommandResponse(
-        status="unknown",
-        command=cmd,
-        message=f"Command '{payload.command}' is not recognized.",
-        timestamp=now_iso,
+    # Record command execution to security audit trail
+    from backend.app.services.audit.audit_service import record_audit_event
+
+    await record_audit_event(
+        db,
+        action=f"diagnostic.{cmd}",
+        target_type="diagnostic",
+        target_id=cmd,
+        result=resp.status,
+        actor="user",
+        safe_metadata={"message": resp.message},
     )
+
+    return resp

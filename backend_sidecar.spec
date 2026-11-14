@@ -46,6 +46,7 @@ hiddenimports = [
     'backend.app.services.ai.enrichment_worker',
     'backend.app.services.ai.briefing_service',
     'backend.app.services.gmail.attachment_cache',
+    'backend.app.services.audit.audit_service',
 ]
 
 datas = collect_data_files('bleach')

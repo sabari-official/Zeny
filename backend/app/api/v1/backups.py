@@ -95,6 +95,21 @@ async def create_sqlite_export(
         profile_id=settings.local_profile_id,
     )
 
+    try:
+        from backend.app.services.audit.audit_service import record_audit_event
+
+        await record_audit_event(
+            db,
+            action="backup.created",
+            target_type="backup",
+            target_id=meta.backup_id,
+            result="success",
+            actor="user",
+            safe_metadata={"size_bytes": meta.file_size_bytes, "total_records": meta.total_records},
+        )
+    except Exception:
+        pass
+
     return BackupCreateResponse(
         backup_id=meta.backup_id,
         backup_type=meta.backup_type,

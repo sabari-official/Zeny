@@ -241,6 +241,22 @@ export const BrainConsoleView: React.FC<BrainConsoleViewProps> = ({
     }
   };
 
+  const handleRunDiagnostic = async () => {
+    setIsBusy(true);
+    try {
+      await secureFetch("/brain/execute", {
+        method: "POST",
+        body: JSON.stringify({ command: "ping_db" }),
+      });
+      await loadData();
+      showStatus("Operational check executed. Security event recorded.");
+    } catch {
+      showStatus("Operational check failed.", "error");
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
   return (
     <div className="flex flex-col h-full w-full bg-background text-foreground overflow-hidden font-sans transition-colors duration-200">
       {/* Top Header */}
@@ -845,6 +861,20 @@ export const BrainConsoleView: React.FC<BrainConsoleViewProps> = ({
                     </p>
                   </div>
                 </div>
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono font-medium bg-emerald-500/10 text-emerald-500 border border-emerald-500/20">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                    <span>Live Audit</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={loadData}
+                    className="px-2.5 py-1 rounded-lg text-xs font-medium text-muted-foreground hover:text-foreground border border-border bg-background hover:bg-muted transition-colors cursor-pointer"
+                    title="Refresh Security Log"
+                  >
+                    Refresh
+                  </button>
+                </div>
               </div>
 
               <div className="border border-border rounded-xl overflow-hidden">
@@ -864,10 +894,10 @@ export const BrainConsoleView: React.FC<BrainConsoleViewProps> = ({
                           <td className="py-3 px-4 text-muted-foreground font-mono">
                             {new Date(evt.created_at).toLocaleTimeString()}
                           </td>
-                          <td className="py-3 px-4 font-semibold text-foreground">{evt.action}</td>
+                          <td className="py-3 px-4 font-semibold text-foreground font-mono">{evt.action}</td>
                           <td className="py-3 px-4 text-foreground font-mono">{evt.target}</td>
                           <td className="py-3 px-4">
-                            <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-300 font-bold">
+                            <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-300 font-bold uppercase tracking-wider font-mono">
                               {evt.result}
                             </span>
                           </td>
@@ -876,7 +906,14 @@ export const BrainConsoleView: React.FC<BrainConsoleViewProps> = ({
                     ) : (
                       <tr>
                         <td colSpan={4} className="py-6 text-center text-muted-foreground">
-                          Security log initialized. Operations will appear here as they execute.
+                          <p className="text-xs">Security log initialized. Operations will appear here as they execute.</p>
+                          <button
+                            type="button"
+                            onClick={handleRunDiagnostic}
+                            className="mt-2 text-xs text-primary hover:underline font-mono inline-block cursor-pointer"
+                          >
+                            Run diagnostic check to record initial event →
+                          </button>
                         </td>
                       </tr>
                     )}
