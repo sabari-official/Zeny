@@ -18,7 +18,9 @@ from backend.app.models.account import GmailAccount
 from backend.app.models.email import Email
 from backend.app.models.tasks import ActionItem
 from backend.app.observability.logging import get_logger
+from backend.app.services.ai.email_intelligence import EmailIntelligenceService
 from backend.app.services.ai.model_router import ModelRouter
+from backend.app.services.ai.ollama_adapter import OllamaService
 
 logger = get_logger("zeny.ai.briefing")
 
@@ -141,12 +143,19 @@ class BriefingService:
             {"role": "user", "content": prompt_content},
         ]
 
+        cloud_available = (
+            settings.ai_privacy_mode == "cloud_allowed"
+            and bool(settings.gemini_api_key)
+            and not EmailIntelligenceService.is_cloud_rate_limited()
+        )
+        ollama_available = await OllamaService.check_reachability(settings.ollama_base_url)
+
+        if not cloud_available and not ollama_available:
+            return cls._heuristic_briefing(emails, tasks, unread_count)
+
+        model_to_use = "gemini-flash-latest" if cloud_available else settings.ollama_chat_model
+
         try:
-            model_to_use = (
-                "gemini-2.5-flash"
-                if settings.ai_privacy_mode == "cloud_allowed" and settings.gemini_api_key
-                else settings.ollama_chat_model
-            )
             raw_json = await ModelRouter.route_chat_query(
                 user_id=settings.local_profile_id,
                 messages=messages,
@@ -172,7 +181,10 @@ class BriefingService:
                 "unread_count": unread_count,
             }
         except Exception as err:
-            logger.warning("briefing_llm_synthesis_failed_fallback_to_heuristic", error=str(err))
+            err_str = str(err)
+            if "429" in err_str or "RESOURCE_EXHAUSTED" in err_str:
+                EmailIntelligenceService.report_cloud_rate_limited(300.0)
+            logger.info("briefing_llm_synthesis_fallback_to_heuristic", reason=err_str[:120])
             return cls._heuristic_briefing(emails, tasks, unread_count)
 
     @classmethod

@@ -22,6 +22,7 @@ from backend.app.core.config import settings
 from backend.app.db.session import async_session_maker
 from backend.app.models.ai import EmailEmbedding
 from backend.app.models.email import Email
+from backend.app.models.tasks import ActionItem
 from backend.app.observability.logging import get_logger
 from backend.app.services.ai.email_intelligence import EmailIntelligenceService
 from backend.app.services.ai.ollama_adapter import OllamaService
@@ -135,9 +136,15 @@ async def _process_batch(
 
         # Check if local Ollama or cloud Gemini is reachable
         ollama_ready = await OllamaService.check_reachability(settings.ollama_base_url)
-        cloud_ready = settings.ai_privacy_mode == "cloud_allowed" and bool(settings.gemini_api_key)
+        cloud_ready = (
+            settings.ai_privacy_mode == "cloud_allowed"
+            and bool(settings.gemini_api_key)
+            and not EmailIntelligenceService.is_cloud_rate_limited()
+        )
 
         for email in emails:
+            use_cloud = cloud_ready and not EmailIntelligenceService.is_cloud_rate_limited()
+
             # 1. Semantic Analysis
             analysis = await EmailIntelligenceService.analyze_email(
                 subject=email.subject,
@@ -145,7 +152,7 @@ async def _process_batch(
                 from_address=email.from_address,
                 snippet=email.snippet,
                 body_text=email.body_text,
-                prefer_cloud=cloud_ready,
+                prefer_cloud=use_cloud,
             )
 
             # Defensive sanitization before writing to SQLite/PostgreSQL
@@ -207,6 +214,7 @@ async def _process_batch(
             if email.is_action_required or email.is_urgent or email.needs_reply_soon:
                 try:
                     from backend.app.models.account import GmailAccount
+                    from backend.app.models.tasks import ActionItem
                     acc = await session.scalar(
                         select(GmailAccount).where(GmailAccount.id == email.gmail_account_id)
                     )
@@ -228,6 +236,12 @@ async def _process_batch(
                                 session.add(item)
                 except Exception as task_e:
                     logger.warning("task_extraction_failed", email_id=str(email.id), error=str(task_e))
+
+            # Respect Google AI Studio free-tier rate limits (15 RPM max)
+            if use_cloud and not EmailIntelligenceService.is_cloud_rate_limited():
+                await asyncio.sleep(4.0)
+            else:
+                await asyncio.sleep(0.05)
 
         await session.commit()
 

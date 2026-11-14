@@ -56,9 +56,11 @@ class GeminiCloudAdapter:
             )
 
             def _call_gemini() -> str:
+                # Primary requested model with graceful fallback to active production flash models
                 candidate_models = [model]
-                if "gemini-2.5-flash" in model or "gemini-1.5-flash" in model or "gemini-2.0-flash" in model:
-                    candidate_models = ["gemini-3.5-flash", "gemini-3.8-flash", "gemini-flash-latest", model]
+                for fallback in ["gemini-flash-latest", "gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-3.5-flash"]:
+                    if fallback not in candidate_models:
+                        candidate_models.append(fallback)
 
                 last_err = None
                 for cand in candidate_models:
@@ -72,9 +74,11 @@ class GeminiCloudAdapter:
                     except Exception as err:
                         last_err = err
                         err_msg = str(err).lower()
-                        if "404" in err_msg or "not_found" in err_msg or "503" in err_msg or "unavailable" in err_msg:
+                        # If model is not found or temporary service unavailable, try next candidate
+                        if "404" in err_msg or "not_found" in err_msg or "503" in err_msg:
                             logger.info("gemini_model_fallback_next", attempted=cand, error=str(err)[:100])
                             continue
+                        # If quota/rate-limit (429 / resource_exhausted) or client error, raise immediately
                         raise err
                 if last_err:
                     raise last_err
@@ -83,9 +87,13 @@ class GeminiCloudAdapter:
             return await asyncio.to_thread(_call_gemini)
 
         except Exception as e:
-            logger.error("gemini_inference_failed", error=str(e))
+            err_str = str(e)
+            if "429" in err_str or "resource_exhausted" in err_str.lower() or "quota" in err_str.lower():
+                logger.warning("gemini_quota_exhausted", message="Google Gemini free tier quota reached. Falling back to local/heuristic.")
+            else:
+                logger.error("gemini_inference_failed", error=err_str[:250])
             raise AppError(
                 "GEMINI_INFERENCE_FAILED",
                 f"Cloud inference failed: {e}",
-                status_code=502,
+                status_code=429 if ("429" in err_str or "resource_exhausted" in err_str.lower()) else 502,
             ) from e

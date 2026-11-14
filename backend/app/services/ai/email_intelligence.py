@@ -38,6 +38,20 @@ Respond ONLY with valid JSON. Do not wrap in markdown quotes if possible.
 class EmailIntelligenceService:
     """Orchestrates categorization, summarization, and draft suggestions."""
 
+    _cloud_rate_limited_until: float = 0.0
+
+    @classmethod
+    def report_cloud_rate_limited(cls, duration_seconds: float = 300.0) -> None:
+        """Activates a temporary cooldown when cloud inference quota is exhausted."""
+        import time
+        cls._cloud_rate_limited_until = time.time() + duration_seconds
+
+    @classmethod
+    def is_cloud_rate_limited(cls) -> bool:
+        """Returns True if the cloud provider is currently in rate-limit cooldown."""
+        import time
+        return time.time() < cls._cloud_rate_limited_until
+
     @classmethod
     async def analyze_email(
         cls,
@@ -62,24 +76,32 @@ class EmailIntelligenceService:
 
         raw_response = ""
         # 1. Determine model
-        if prefer_cloud and settings.ai_privacy_mode == "cloud_allowed":
+        if prefer_cloud and settings.ai_privacy_mode == "cloud_allowed" and not cls.is_cloud_rate_limited():
             try:
                 raw_response = await GeminiCloudAdapter.generate_chat(
                     messages=messages,
-                    model="gemini-2.5-flash",
+                    model="gemini-flash-lite-latest",
                 )
             except Exception as e:
-                logger.warning("gemini_intelligence_fallback_to_local", error=str(e))
+                err_str = str(e)
+                if "429" in err_str or "RESOURCE_EXHAUSTED" in err_str or "quota" in err_str.lower():
+                    cls.report_cloud_rate_limited(300.0)
+                    logger.warning("gemini_rate_limit_cooldown_activated", cooldown_seconds=300, error=err_str[:200])
+                else:
+                    logger.warning("gemini_intelligence_fallback_to_local", error=err_str)
 
         if not raw_response:
-            try:
-                raw_response = await OllamaService.generate_chat(
-                    messages=messages,
-                    model=settings.ollama_chat_model,
-                    base_url=settings.ollama_base_url,
-                )
-            except Exception as e:
-                logger.warning("ollama_intelligence_unavailable", error=str(e))
+            if await OllamaService.check_reachability(settings.ollama_base_url):
+                try:
+                    raw_response = await OllamaService.generate_chat(
+                        messages=messages,
+                        model=settings.ollama_chat_model,
+                        base_url=settings.ollama_base_url,
+                    )
+                except Exception as e:
+                    logger.warning("ollama_intelligence_failed", error=str(e))
+                    return cls._heuristic_fallback(subject, from_address, snippet, body_text)
+            else:
                 return cls._heuristic_fallback(subject, from_address, snippet, body_text)
 
         # 2. Parse response JSON with resilient extraction

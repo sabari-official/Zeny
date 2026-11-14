@@ -44,6 +44,24 @@ MODEL_REGISTRY: dict[str, ModelCapability] = {
         recommended_hardware="Fast embedding generation (~ 280MB RAM)",
     ),
     # High-Performance Cloud Models (Activated under Option 2: cloud_allowed)
+    "gemini-flash-latest": ModelCapability(
+        identifier="gemini-flash-latest",
+        provider="gemini",
+        is_local=False,
+        context_window=1048576,
+        supports_embeddings=False,
+        supports_structured_json=True,
+        recommended_hardware="Cloud hosted (Google AI Studio free tier, ultra-fast)",
+    ),
+    "gemini-flash-lite-latest": ModelCapability(
+        identifier="gemini-flash-lite-latest",
+        provider="gemini",
+        is_local=False,
+        context_window=1048576,
+        supports_embeddings=False,
+        supports_structured_json=True,
+        recommended_hardware="Cloud hosted (Google AI Studio free tier, high throughput)",
+    ),
     "gemini-2.5-flash": ModelCapability(
         identifier="gemini-2.5-flash",
         provider="gemini",
