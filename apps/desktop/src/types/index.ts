@@ -37,9 +37,9 @@ export type SubcategoryKey =
   | "permissions_and_oauth";
 
 export interface AIClassificationMetadata {
-  category: CategoryKey;
+  category: CategoryKey | string;
   category_label: string;
-  subcategory: SubcategoryKey;
+  subcategory: SubcategoryKey | string;
   subcategory_label: string;
   intent: string;
   priority: "critical" | "high" | "normal" | "low";
@@ -52,6 +52,15 @@ export interface AIClassificationMetadata {
   deadline?: string;
   confidence: number;
   evidence_quote?: string;
+}
+
+export interface CategorySummaryItem {
+  category: string;
+  label: string;
+  emoji: string;
+  total_count: number;
+  unread_count: number;
+  urgent_count: number;
 }
 
 export interface AccountItem {

@@ -73,7 +73,7 @@ class Email(Base):
     ai_category: Mapped[str | None] = mapped_column(String(50), nullable=True, index=True)
     ai_subcategory: Mapped[str | None] = mapped_column(String(50), nullable=True)
     ai_priority: Mapped[str | None] = mapped_column(String(20), nullable=True)  # low, normal, high, critical
-    ai_intent: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    ai_intent: Mapped[str | None] = mapped_column(Text, nullable=True)
     ai_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_urgent: Mapped[bool] = mapped_column(Boolean, default=False)
     needs_reply_soon: Mapped[bool] = mapped_column(Boolean, default=False)

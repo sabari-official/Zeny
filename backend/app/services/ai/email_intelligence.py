@@ -15,16 +15,17 @@ from backend.app.services.ai.ollama_adapter import OllamaService
 
 logger = get_logger("zeny.ai.intelligence")
 
-CATEGORIZATION_PROMPT = """You are an intelligent email executive assistant.
+CATEGORIZATION_PROMPT = """You are an intelligent executive email assistant.
 Analyze the email and produce a JSON response conforming strictly to the requested schema.
+Categorize the email accurately. You may select a canonical category slug (career_and_professional, education_and_academics, development_and_projects, finance_and_billing, commerce_and_orders, personal_and_social, security_and_system) or create a suitable descriptive snake_case slug (e.g. travel_and_trips, health_and_wellness, media_and_newsletters).
 
 Schema:
 {
-  "category": "career_and_professional" | "education_and_academics" | "development_and_projects" | "finance_and_billing" | "commerce_and_orders" | "personal_and_social" | "security_and_system",
-  "subcategory": string,
+  "category": string (snake_case category slug, e.g. "career_and_professional", "finance_and_billing", "development_and_projects"),
+  "subcategory": string (specific topic, e.g. "internships", "invoices", "code_review", "security_alert"),
   "priority": "low" | "normal" | "high" | "critical",
-  "intent": string (one sentence describing the sender's goal),
-  "summary": string (2-3 concise bullet points summarizing the message),
+  "intent": string (one crisp sentence describing the sender's goal or call-to-action),
+  "summary": string (2-3 concise bullet points summarizing the core signal),
   "is_urgent": boolean,
   "needs_reply_soon": boolean,
   "is_action_required": boolean,
@@ -33,6 +34,24 @@ Schema:
 
 Respond ONLY with valid JSON. Do not wrap in markdown quotes if possible.
 """
+
+
+def canonicalize_category(slug: str) -> str:
+    """Enforces strict mapping into the 7 core executive categories."""
+    s = slug.lower().strip()
+    if any(k in s for k in ("career", "job", "hiring", "placement", "interview", "resume", "internship")):
+        return "career_and_professional"
+    if any(k in s for k in ("education", "academic", "course", "campus", "exam", "university", "learning")):
+        return "education_and_academics"
+    if any(k in s for k in ("development", "devops", "cloud", "tech", "tool", "project", "code", "github", "bug", "software", "pipeline")):
+        return "development_and_projects"
+    if any(k in s for k in ("finance", "billing", "bank", "bill", "money", "pay", "tax", "invoice", "receipt")):
+        return "finance_and_billing"
+    if any(k in s for k in ("commerce", "order", "shop", "deliver", "shipping", "cart", "store", "purchase")):
+        return "commerce_and_orders"
+    if any(k in s for k in ("security", "alert", "auth", "2fa", "login", "password", "system")):
+        return "security_and_system"
+    return "personal_and_social"
 
 
 class EmailIntelligenceService:
@@ -140,8 +159,8 @@ class EmailIntelligenceService:
             if len(intent) > 255:
                 intent = intent[:252] + "..."
 
-            # Sanitize category and subcategory
-            category = str(parsed.get("category", "personal_and_social")).strip()[:50]
+            # Sanitize category and subcategory (strictly enforce 7 core categories)
+            category = canonicalize_category(str(parsed.get("category", "personal_and_social")).strip())[:50]
             subcategory = str(parsed.get("subcategory", "direct_correspondence")).strip()[:50]
 
             # Sanitize priority
@@ -224,7 +243,7 @@ class EmailIntelligenceService:
             "category": category,
             "subcategory": subcategory,
             "priority": priority,
-            "intent": sub_lower or "Email communication",
+            "intent": (sub_lower or "Email communication")[:250],
             "summary": summary,
             "is_urgent": is_urgent,
             "needs_reply_soon": needs_reply,

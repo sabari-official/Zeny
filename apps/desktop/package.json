@@ -6,9 +6,9 @@
     "scripts": {
         "dev": "vite",
         "build": "tsc -b && vite build",
-        "tauri": "cd /d ..\\.. && call .\\apps\\desktop\\node_modules\\.bin\\tauri.cmd",
-        "tauri:dev": "cd /d ..\\.. && call .\\apps\\desktop\\node_modules\\.bin\\tauri.cmd dev",
-        "tauri:build": "cd /d ..\\.. && call .\\apps\\desktop\\node_modules\\.bin\\tauri.cmd build",
+        "tauri": "set \"PATH=%USERPROFILE%\\.cargo\\bin;%PATH%\" && cd /d ..\\.. && call .\\apps\\desktop\\node_modules\\.bin\\tauri.cmd",
+        "tauri:dev": "set \"PATH=%USERPROFILE%\\.cargo\\bin;%PATH%\" && cd /d ..\\.. && call .\\apps\\desktop\\node_modules\\.bin\\tauri.cmd dev",
+        "tauri:build": "set \"PATH=%USERPROFILE%\\.cargo\\bin;%PATH%\" && cd /d ..\\.. && call .\\apps\\desktop\\node_modules\\.bin\\tauri.cmd build",
         "preview": "vite preview",
         "typecheck": "tsc --noEmit",
         "lint": "eslint .",

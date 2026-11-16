@@ -3,17 +3,20 @@ import { AccountItem } from "../types";
 
 interface AccountState {
   accounts: AccountItem[];
-  selectedAccountId: string | "all";
+  selectedAccountId: string;
 
   setAccounts: (accounts: AccountItem[]) => void;
-  setSelectedAccountId: (id: string | "all") => void;
+  setSelectedAccountId: (id: string) => void;
 }
 
 export const useAccountStore = create<AccountState>((set) => ({
   accounts: [],
-  selectedAccountId: "all",
+  selectedAccountId: localStorage.getItem("zeny_selected_account_id") || "",
 
   setAccounts: (accounts) => set({ accounts }),
-  setSelectedAccountId: (id) => set({ selectedAccountId: id }),
+  setSelectedAccountId: (id) => {
+    localStorage.setItem("zeny_selected_account_id", id);
+    set({ selectedAccountId: id });
+  },
 }));
 

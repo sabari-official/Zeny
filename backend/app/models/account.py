@@ -99,6 +99,7 @@ class SyncCheckpoint(Base):
         UniversalUUID, ForeignKey("gmail_accounts.id", ondelete="CASCADE"), unique=True, index=True
     )
     history_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    oldest_page_token: Mapped[str | None] = mapped_column(String(255), nullable=True)
     last_successful_sync_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )

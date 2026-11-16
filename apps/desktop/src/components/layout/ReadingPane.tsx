@@ -18,10 +18,21 @@ import {
   Calendar,
   ChevronDown,
   ChevronUp,
+  Forward,
 } from "lucide-react";
 import { EmailItem, ThreadResponse, ThreadMessageItem } from "../../types";
 import { SafeHtmlViewer } from "../ui/SafeHtmlViewer";
 import { downloadAttachmentFile, secureFetch } from "../../services/apiClient";
+
+const parseUtcDate = (dateStr?: string) => {
+  if (!dateStr) return new Date();
+  let s = dateStr.trim();
+  if (!s.endsWith("Z") && !s.match(/[+-]\d{2}:?\d{2}$/)) {
+    s += "Z";
+  }
+  const d = new Date(s);
+  return isNaN(d.getTime()) ? new Date(dateStr) : d;
+};
 
 interface ReadingPaneProps {
   email: EmailItem | null;
@@ -31,6 +42,7 @@ interface ReadingPaneProps {
   onArchive?: (email: EmailItem) => void;
   onTrash?: (email: EmailItem) => void;
   onReplyWithDraft?: (email: EmailItem, draftText: string) => void;
+  onForwardEmail?: (email: EmailItem) => void;
 }
 
 export const ReadingPane: React.FC<ReadingPaneProps> = ({
@@ -41,6 +53,7 @@ export const ReadingPane: React.FC<ReadingPaneProps> = ({
   onArchive,
   onTrash,
   onReplyWithDraft,
+  onForwardEmail,
 }) => {
   const [threadMessages, setThreadMessages] = useState<ThreadMessageItem[]>([]);
   const [expandedMap, setExpandedMap] = useState<Record<string, boolean>>({});
@@ -282,6 +295,18 @@ export const ReadingPane: React.FC<ReadingPaneProps> = ({
                 <span>Reply</span>
               </button>
             )}
+            {onForwardEmail && (
+              <button
+                type="button"
+                onClick={() => onForwardEmail(email)}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-muted hover:bg-accent text-foreground text-xs font-semibold border border-border transition-colors cursor-pointer"
+                title="Forward this message"
+                aria-label="Forward message"
+              >
+                <Forward className="h-3.5 w-3.5" />
+                <span>Forward</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={handleAddToCalendar}
@@ -482,7 +507,7 @@ export const ReadingPane: React.FC<ReadingPaneProps> = ({
                   </div>
 
                   <div className="flex items-center gap-3 shrink-0 text-xs text-muted-foreground">
-                    <time dateTime={msg.internal_date}>{new Date(msg.internal_date).toLocaleString()}</time>
+                    <time dateTime={msg.internal_date}>{parseUtcDate(msg.internal_date).toLocaleString()}</time>
                     <button
                       type="button"
                       aria-label={isExpanded ? "Collapse message" : "Expand message"}
@@ -561,7 +586,8 @@ export const ReadingPane: React.FC<ReadingPaneProps> = ({
                       <SafeHtmlViewer
                         htmlContent={msg.body_html_sanitized}
                         plainText={msgBody}
-                        defaultMode={msg.body_html_sanitized ? "formatted" : "plain"}
+                        defaultMode="formatted"
+                        hideToolbar={true}
                       />
                     </div>
                   </div>
@@ -588,7 +614,7 @@ export const ReadingPane: React.FC<ReadingPaneProps> = ({
                   </span>
                 )}
                 <time dateTime={email.internal_date}>
-                  {new Date(email.internal_date).toLocaleString()}
+                  {parseUtcDate(email.internal_date).toLocaleString()}
                 </time>
               </div>
             </div>
@@ -662,8 +688,33 @@ export const ReadingPane: React.FC<ReadingPaneProps> = ({
             <SafeHtmlViewer
               htmlContent={email.body_html_sanitized}
               plainText={email.body_text || email.snippet || "Message text is unavailable."}
-              defaultMode={email.body_html_sanitized ? "formatted" : "plain"}
+              defaultMode="formatted"
+              hideToolbar={true}
             />
+          </div>
+
+          {/* Quick Action Footer */}
+          <div className="px-6 py-4 border-t border-border bg-card/60 flex items-center gap-3 shrink-0">
+            {onReplyWithDraft && (
+              <button
+                type="button"
+                onClick={() => onReplyWithDraft(email, "")}
+                className="flex items-center gap-2 px-4 py-2 rounded-xl bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-bold transition-all shadow-xs cursor-pointer"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>Reply</span>
+              </button>
+            )}
+            {onForwardEmail && (
+              <button
+                type="button"
+                onClick={() => onForwardEmail(email)}
+                className="flex items-center gap-2 px-4 py-2 rounded-xl bg-muted hover:bg-accent text-foreground text-xs font-semibold border border-border transition-all cursor-pointer"
+              >
+                <Forward className="w-3.5 h-3.5" />
+                <span>Forward</span>
+              </button>
+            )}
           </div>
         </>
       )}

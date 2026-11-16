@@ -6,6 +6,7 @@ Write-Host ""
 
 $env:TEMP = "D:\temp"
 $env:TMP = "D:\temp"
+$env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
 Set-Location "D:\Gmail_AI_Agent_Production_Docs"
 
 Write-Host "[1/3] Verifying temp directory (D:\temp)..." -ForegroundColor Yellow
@@ -14,8 +15,9 @@ if (-not (Test-Path "D:\temp")) {
 }
 Write-Host "      Temp path ready: D:\temp" -ForegroundColor Green
 
-Write-Host "[2/3] Checking file locks on sidecar binary..." -ForegroundColor Yellow
+Write-Host "[2/3] Checking file locks on sidecar binary and ports..." -ForegroundColor Yellow
 Stop-Process -Name "gmail-ai-agent", "Zeny", "aura_backend" -Force -ErrorAction SilentlyContinue
+Get-NetTCPConnection -LocalPort 5173 -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }
 $sourceBin = "src-tauri\binaries\aura_backend-x86_64-pc-windows-msvc.exe"
 $targetDebugBin = "src-tauri\target\debug\aura_backend.exe"
 if (Test-Path $sourceBin) {

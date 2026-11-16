@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from "react";
-import { X, Send, Sparkles, Loader2, ShieldCheck, AlertCircle } from "lucide-react";
+import React, { useState, useEffect, useRef } from "react";
+import { X, Send, Sparkles, Loader2, AlertCircle } from "lucide-react";
 import { AccountItem } from "../../types";
 import { secureFetch } from "../../services/apiClient";
 
@@ -12,6 +12,7 @@ interface ComposeModalProps {
   initialSubject?: string;
   initialBody?: string;
   contextEmailId?: string;
+  privacyMode?: "local_only" | "cloud_allowed";
   onSendSuccess?: (messageId: string) => void;
 }
 
@@ -24,12 +25,12 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
   initialSubject = "",
   initialBody = "",
   contextEmailId,
+  privacyMode = "local_only",
   onSendSuccess,
 }) => {
   const activeAccounts = accounts.filter((a) => a.status === "active");
-  const [selectedAccountId, setSelectedAccountId] = useState<string>(
-    defaultAccountId || activeAccounts[0]?.id || ""
-  );
+  const fallbackAccountId = defaultAccountId || activeAccounts[0]?.id || accounts[0]?.id || "";
+  const [selectedAccountId, setSelectedAccountId] = useState<string>(fallbackAccountId);
 
   const [to, setTo] = useState(initialTo);
   const [cc, setCc] = useState("");
@@ -49,29 +50,64 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
   const [isSending, setIsSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
 
+  const QUICK_TEMPLATES = [
+    { label: "🤝 Confirm & Accept", prompt: "Write a polite confirmation accepting this invitation or proposal." },
+    { label: "📅 Request Reschedule", prompt: "Politely ask to reschedule this meeting to a later date or time." },
+    { label: "❓ Ask for Details", prompt: "Thank them and ask for more details, agenda, and requirements." },
+    { label: "🙏 Polite Decline", prompt: "Politely decline this offer or meeting due to current bandwidth." },
+  ];
+
+  const wasOpenRef = useRef(false);
+
   useEffect(() => {
-    if (isOpen) {
-      setTo(initialTo);
-      setSubject(initialSubject);
-      setBody(initialBody);
+    if (isOpen && !wasOpenRef.current) {
+      setTo(initialTo || "");
+      setSubject(initialSubject || "");
+      setBody(initialBody || "");
       setAiPrompt(initialBody ? `Refine this response: ${initialBody}` : "");
+
+      const sendAllowedAccount = activeAccounts.find((a) =>
+        (a.granted_scopes || []).includes("https://www.googleapis.com/auth/gmail.send")
+      );
+
       if (defaultAccountId) {
         setSelectedAccountId(defaultAccountId);
+      } else if (sendAllowedAccount) {
+        setSelectedAccountId(sendAllowedAccount.id);
       } else if (activeAccounts.length > 0) {
         setSelectedAccountId(activeAccounts[0].id);
+      } else if (accounts.length > 0) {
+        setSelectedAccountId(accounts[0].id);
       }
       setIsConfirmingSend(false);
       setSendError(null);
       setAiError(null);
     }
-  }, [isOpen, initialTo, initialSubject, initialBody, defaultAccountId, accounts]);
+    wasOpenRef.current = isOpen;
+  }, [isOpen, initialTo, initialSubject, initialBody, defaultAccountId, activeAccounts, accounts]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (isConfirmingSend) {
+          setIsConfirmingSend(false);
+        } else {
+          onClose();
+        }
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isOpen, isConfirmingSend, onClose]);
 
   if (!isOpen) return null;
 
   const currentAccount = accounts.find((a) => a.id === selectedAccountId);
 
-  const handleGenerateAiDraft = async () => {
-    if (!aiPrompt.trim()) return;
+  const handleGenerateAiDraft = async (customPrompt?: string) => {
+    const promptToUse = customPrompt || aiPrompt.trim();
+    if (!promptToUse) return;
     setIsGeneratingAi(true);
     setAiError(null);
 
@@ -84,22 +120,21 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
       }>("/compose/ai-draft", {
         method: "POST",
         body: JSON.stringify({
-          intent_prompt: aiPrompt.trim(),
+          intent_prompt: promptToUse,
           tone: aiTone,
           account_id: selectedAccountId || undefined,
           context_email_id: contextEmailId || undefined,
-          privacy_mode: "local_only",
+          privacy_mode: privacyMode,
         }),
       });
 
       if (res.ok && res.data) {
         if (!subject || subject.startsWith("Re:")) {
-          // If we had no subject, or it's a new email, apply suggested subject
           if (!subject) setSubject(res.data.suggested_subject);
         }
         setBody(res.data.suggested_body);
       } else {
-        setAiError(res.error?.message || "Could not generate AI draft. Check local Ollama status.");
+        setAiError(res.error?.message || "Could not generate AI draft. Check AI service status.");
       }
     } catch (err: any) {
       setAiError(err?.message || "Failed to contact AI service.");
@@ -164,37 +199,19 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
     }
   };
 
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        if (isConfirmingSend) {
-          setIsConfirmingSend(false);
-        } else {
-          onClose();
-        }
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isConfirmingSend, onClose]);
-
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-label={contextEmailId ? "Reply to Email" : "New Message"}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150"
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-in fade-in duration-150"
     >
       <div className="relative w-full max-w-2xl bg-card rounded-2xl shadow-2xl border border-border flex flex-col max-h-[90vh] overflow-hidden">
         {/* Modal Header */}
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-border bg-background/80">
           <div className="flex items-center gap-2">
             <span className="font-bold text-sm text-foreground">
-              {contextEmailId ? "Reply to Email" : "New Message"}
-            </span>
-            <span className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-medium border border-emerald-500/20">
-              <ShieldCheck className="w-3 h-3" />
-              <span>Direct Gmail API</span>
+              {contextEmailId ? (initialSubject.startsWith("Fwd:") ? "Forward Email" : "Reply to Email") : "New Message"}
             </span>
           </div>
           <button
@@ -218,27 +235,52 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
             </div>
           )}
 
-          {/* Account From Selector */}
+          {/* Account From Selector with Read-Only Detection */}
           <div className="flex items-center gap-3 text-xs">
             <label className="w-14 font-semibold text-muted-foreground shrink-0">From:</label>
             {activeAccounts.length > 1 ? (
               <select
                 value={selectedAccountId}
                 onChange={(e) => setSelectedAccountId(e.target.value)}
-                className="flex-1 bg-background border border-border rounded-lg px-2.5 py-1.5 text-xs text-foreground focus:outline-hidden focus:border-primary"
+                className="flex-1 bg-background border border-border rounded-lg px-2.5 py-1.5 text-xs text-foreground focus:outline-hidden focus:border-primary cursor-pointer font-medium"
               >
-                {activeAccounts.map((acc) => (
-                  <option key={acc.id} value={acc.id}>
-                    {acc.email_address}
-                  </option>
-                ))}
+                {activeAccounts.map((acc) => {
+                  const hasSend = (acc.granted_scopes || []).includes("https://www.googleapis.com/auth/gmail.send");
+                  return (
+                    <option key={acc.id} value={acc.id}>
+                      {acc.email_address} {hasSend ? "(Full Send & Reply)" : "(Read-Only)"}
+                    </option>
+                  );
+                })}
               </select>
             ) : (
               <span className="text-foreground font-medium">
-                {currentAccount?.email_address || "No active account"}
+                {currentAccount?.email_address || activeAccounts[0]?.email_address || "No active account"}
               </span>
             )}
           </div>
+
+          {currentAccount && !(currentAccount.granted_scopes || []).includes("https://www.googleapis.com/auth/gmail.send") && (
+            <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-800 dark:text-amber-200 text-xs flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                <span>This account has read-only access. Switch to an authorized sender or enable sending.</span>
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await secureFetch("/accounts/authorize_oauth", { method: "POST" });
+                  } catch (e) {
+                    console.error(e);
+                  }
+                }}
+                className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold text-[11px] shrink-0 transition-colors shadow-2xs cursor-pointer"
+              >
+                Enable Send &amp; Reply
+              </button>
+            </div>
+          )}
 
           {/* To Field */}
           <div className="flex items-center gap-3 text-xs">
@@ -322,6 +364,23 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
               </div>
             </div>
 
+            {/* Quick Template Suggestion Chips */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {QUICK_TEMPLATES.map((tmpl) => (
+                <button
+                  key={tmpl.label}
+                  type="button"
+                  onClick={() => {
+                    setAiPrompt(tmpl.prompt);
+                    void handleGenerateAiDraft(tmpl.prompt);
+                  }}
+                  className="text-[10px] px-2 py-1 rounded-lg bg-background border border-border hover:border-primary/50 text-foreground transition-all flex items-center gap-1"
+                >
+                  <span>{tmpl.label}</span>
+                </button>
+              ))}
+            </div>
+
             <div className="flex items-center gap-2">
               <input
                 type="text"
@@ -333,7 +392,7 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
               />
               <button
                 type="button"
-                onClick={handleGenerateAiDraft}
+                onClick={() => handleGenerateAiDraft()}
                 disabled={isGeneratingAi || !aiPrompt.trim()}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary hover:bg-primary/90 disabled:opacity-50 text-primary-foreground text-xs font-semibold shadow-xs transition-colors shrink-0"
               >

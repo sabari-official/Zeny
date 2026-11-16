@@ -18,6 +18,9 @@ interface TasksDrawerProps {
   onAcceptTask: (taskId: string) => void;
   onDismissTask: (taskId: string) => void;
   onCompleteTask: (taskId: string) => void;
+  width?: number;
+  onResize?: (width: number) => void;
+  onSwitchToAssistant?: () => void;
 }
 
 export const TasksDrawer: React.FC<TasksDrawerProps> = ({
@@ -27,7 +30,37 @@ export const TasksDrawer: React.FC<TasksDrawerProps> = ({
   onAcceptTask,
   onDismissTask,
   onCompleteTask,
+  width = 420,
+  onResize,
+  onSwitchToAssistant,
 }) => {
+  const isResizingRef = React.useRef(false);
+
+  const handleStartResize = (e: React.MouseEvent) => {
+    e.preventDefault();
+    isResizingRef.current = true;
+    const startX = e.clientX;
+    const startWidth = width;
+
+    const onMouseMove = (moveEvent: MouseEvent) => {
+      if (!isResizingRef.current) return;
+      const delta = startX - moveEvent.clientX;
+      const newWidth = Math.min(Math.max(startWidth + delta, 340), 750);
+      onResize?.(newWidth);
+    };
+
+    const onMouseUp = () => {
+      isResizingRef.current = false;
+      window.removeEventListener("mousemove", onMouseMove);
+      window.removeEventListener("mouseup", onMouseUp);
+      if (onResize) {
+        localStorage.setItem("zeny_right_panel_width", String(width));
+      }
+    };
+
+    window.addEventListener("mousemove", onMouseMove);
+    window.addEventListener("mouseup", onMouseUp);
+  };
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -55,35 +88,54 @@ export const TasksDrawer: React.FC<TasksDrawerProps> = ({
         role="dialog"
         aria-modal="true"
         aria-label="AI Action Items and Follow-up Tasks"
-        className="fixed inset-y-0 right-0 w-full max-w-[420px] bg-card border-l border-border shadow-2xl z-50 flex flex-col animate-in slide-in-from-right duration-200 font-sans select-none text-foreground"
+        style={width ? { width: `${width}px` } : undefined}
+        className="fixed lg:static inset-y-0 right-0 w-full lg:w-auto bg-card border-l border-border shadow-2xl lg:shadow-none z-40 flex flex-col h-full animate-in slide-in-from-right duration-200 font-sans select-none text-foreground shrink-0 relative"
       >
-        {/* Header */}
-        <div className="p-4 border-b border-border flex items-center justify-between bg-background/90">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-primary text-primary-foreground flex items-center justify-center font-bold shadow-2xs">
-              <Sparkles className="w-4 h-4" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-xs font-black uppercase tracking-wider text-foreground font-mono">
-                  Commitment Inspector
-                </h2>
-                <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/20">
-                  {String(tasks.length).padStart(2, "0")} ACTIVE
-                </span>
-              </div>
-              <p className="text-[11px] text-muted-foreground font-mono mt-0.5">
-                Extracted commitments requiring executive resolution
-              </p>
-            </div>
+        {/* Left Drag Handle */}
+        <div
+          onMouseDown={handleStartResize}
+          className="hidden lg:flex absolute top-0 -left-1.5 w-3 h-full cursor-col-resize hover:bg-primary/25 active:bg-primary/50 transition-all z-30 items-center justify-center select-none group"
+          title="Drag to resize panel"
+        >
+          <div className="w-1 h-12 rounded-full bg-border/80 group-hover:bg-primary group-active:bg-primary transition-all group-hover:scale-y-125 shadow-2xs" />
+        </div>
+
+        {/* Header - Unified Tab Switcher */}
+        <div className="p-3 border-b border-border flex items-center justify-between bg-card gap-2">
+          <div className="flex items-center gap-1 bg-muted/60 p-0.5 rounded-xl border border-border">
+            {onSwitchToAssistant && (
+              <button
+                type="button"
+                onClick={onSwitchToAssistant}
+                className="px-3 py-1 rounded-lg text-xs font-medium text-muted-foreground hover:text-foreground flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-primary" />
+                <span>Zendaya</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="px-3 py-1 rounded-lg text-xs font-bold bg-card text-foreground shadow-xs flex items-center gap-1.5"
+            >
+              <CheckCircle2 className="w-3.5 h-3.5 text-primary" />
+              <span>Action Items</span>
+              <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-primary/10 text-primary font-bold">
+                {tasks.length}
+              </span>
+            </button>
           </div>
-          <button
-            onClick={onClose}
-            aria-label="Close tasks panel"
-            className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 rounded-lg hover:bg-accent text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+              title="Close Panel (Esc)"
+              aria-label="Close Tasks"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
         {/* Task List */}

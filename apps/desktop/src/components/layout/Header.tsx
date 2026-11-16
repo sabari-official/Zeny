@@ -11,8 +11,8 @@ import {
   Check,
   Sun,
   Moon,
-  Keyboard,
 } from "lucide-react";
+import { WindowControls } from "./WindowControls";
 
 interface HeaderProps {
   searchQuery: string;
@@ -38,7 +38,6 @@ export const Header: React.FC<HeaderProps> = ({
   onSelectFilter,
   onToggleSidebar,
   onOpenSettings,
-  onOpenShortcuts,
   onToggleTasks,
   onOpenAssistant,
   onManualSync,
@@ -90,7 +89,10 @@ export const Header: React.FC<HeaderProps> = ({
   const isCustomFilterActive = activeFilter !== "all";
 
   return (
-    <header className="h-16 px-4 flex items-center justify-between gap-4 bg-background border-b border-border select-none text-foreground transition-colors duration-200">
+    <header
+      data-tauri-drag-region
+      className="h-14 px-4 flex items-center justify-between gap-4 bg-background border-b border-border select-none text-foreground transition-colors duration-200"
+    >
       {/* Left: Navigation Toggle & Brand */}
       <div className="flex items-center gap-3 min-w-[240px] shrink-0">
         <button
@@ -103,26 +105,18 @@ export const Header: React.FC<HeaderProps> = ({
           <Menu className="w-5 h-5" />
         </button>
 
-        {/* Zeny Brand Identity */}
-        <div className="flex items-center gap-2.5">
-          <img
-            src="/zeny-icon.png"
-            alt="Zeny"
-            className="w-9 h-9 object-contain drop-shadow-xs"
-          />
-          <div className="flex flex-col">
-            <div className="flex items-center gap-1.5">
-              <span className="text-lg font-bold tracking-tight text-foreground font-sans">
-                Zeny
-              </span>
-              <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-primary/10 text-primary font-semibold tracking-wider uppercase font-mono border border-primary/20">
-                AI
-              </span>
-            </div>
-            <span className="text-[10px] text-muted-foreground font-medium -mt-0.5">
-              Smart Workspace
-            </span>
+        {/* Zeny Brand Identity - Prominent Logo & ZENY Name Only */}
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-card border border-border shadow-2xs flex items-center justify-center p-1">
+            <img
+              src="/zeny-icon.png"
+              alt="ZENY"
+              className="w-8 h-8 object-contain drop-shadow-xs select-none"
+            />
           </div>
+          <span className="text-xl font-black tracking-tight text-foreground font-sans">
+            ZENY
+          </span>
         </div>
       </div>
 
@@ -234,14 +228,8 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
       </div>
 
-      {/* Right Controls: Status + Theme Toggle + AI Assistant + Tasks + Sync + Settings */}
-      <div className="flex items-center gap-2 min-w-[240px] justify-end shrink-0">
-        {/* Status Badge */}
-        <div className="hidden lg:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-[11px] font-medium text-emerald-600 dark:text-emerald-400 shadow-2xs">
-          <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-          <span>Active &amp; Secure</span>
-        </div>
-
+      {/* Right Controls: Theme Toggle + AI Assistant + Tasks + Sync + Settings + Window Controls */}
+      <div className="flex items-center gap-2 min-w-[200px] justify-end shrink-0" data-tauri-drag-region="false">
         {/* 🌓 Theme Toggle */}
         <button
           type="button"
@@ -251,9 +239,9 @@ export const Header: React.FC<HeaderProps> = ({
           aria-label={theme === "dark" ? "Switch to Light Theme" : "Switch to Dark Theme"}
         >
           {theme === "dark" ? (
-            <Sun className="w-5 h-5 text-amber-400 rotate-0 transition-transform duration-300 hover:rotate-45" />
+            <Sun className="w-4 h-4 text-amber-400 rotate-0 transition-transform duration-300 hover:rotate-45" />
           ) : (
-            <Moon className="w-5 h-5 text-indigo-500 rotate-0 transition-transform duration-300 hover:-rotate-12" />
+            <Moon className="w-4 h-4 text-indigo-500 rotate-0 transition-transform duration-300 hover:-rotate-12" />
           )}
         </button>
 
@@ -262,10 +250,10 @@ export const Header: React.FC<HeaderProps> = ({
           type="button"
           onClick={onOpenAssistant}
           className="p-2 rounded-xl hover:bg-primary/10 text-muted-foreground hover:text-primary transition-colors"
-          title="Ask AI Assistant about emails"
-          aria-label="Open email assistant"
+          title="Ask Zendaya"
+          aria-label="Open Zendaya"
         >
-          <Bot className="w-5 h-5" />
+          <Bot className="w-4 h-4" />
         </button>
 
         {/* ✦ Action Items */}
@@ -276,7 +264,7 @@ export const Header: React.FC<HeaderProps> = ({
           title="Action Items & Follow-ups"
           aria-label="AI Action Items"
         >
-          <Sparkles className="w-5 h-5" />
+          <Sparkles className="w-4 h-4" />
           {pendingTasksCount > 0 && (
             <span className="absolute -top-0.5 -right-0.5 w-4 h-4 rounded-full bg-destructive text-destructive-foreground text-[9px] font-bold flex items-center justify-center shadow-xs">
               {pendingTasksCount}
@@ -296,19 +284,6 @@ export const Header: React.FC<HeaderProps> = ({
           <RefreshCw className={`w-4 h-4 ${isSyncing ? "animate-spin text-primary" : ""}`} />
         </button>
 
-        {/* ⌨️ Keyboard Shortcuts */}
-        {onOpenShortcuts && (
-          <button
-            type="button"
-            onClick={onOpenShortcuts}
-            className="p-2 rounded-xl hover:bg-accent text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
-            title="Keyboard Shortcuts (?)"
-            aria-label="Keyboard Shortcuts"
-          >
-            <Keyboard className="w-5 h-5" />
-          </button>
-        )}
-
         {/* ⚙️ Settings */}
         <button
           type="button"
@@ -317,8 +292,11 @@ export const Header: React.FC<HeaderProps> = ({
           title="Settings & Accounts"
           aria-label="Open Settings"
         >
-          <Settings className="w-5 h-5" />
+          <Settings className="w-4 h-4" />
         </button>
+
+        {/* Custom Window Controls (Frameless Titlebar) */}
+        <WindowControls />
       </div>
     </header>
   );

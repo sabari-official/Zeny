@@ -247,7 +247,12 @@ async def sync_all_accounts_endpoint(
     )
     res = await db.execute(stmt)
     active_accs = res.scalars().all()
-    from backend.app.services.gmail.sync_service import fetch_and_ingest_messages
+    from backend.app.services.gmail.sync_service import (
+        fetch_and_ingest_messages,
+        fetch_and_ingest_historical_batch,
+    )
+    from backend.app.models.email import Email
+    from sqlalchemy import func
 
     results = []
     for acc in active_accs:
@@ -257,7 +262,21 @@ async def sync_all_accounts_endpoint(
             results.append({"email": acc.email_address, "status": "needs_oauth"})
             continue
         try:
-            count = await fetch_and_ingest_messages(db=db, account_id=acc.id, max_results=100)
+            # 1. Forward sync for new messages
+            forward_count = await fetch_and_ingest_messages(db=db, account_id=acc.id, max_results=50)
+
+            # 2. Continuous historical backfill: ingest next batch of historical emails (up to 500 per sync)
+            backfill_count = 0
+            chk_stmt = select(SyncCheckpoint).where(SyncCheckpoint.gmail_account_id == acc.id)
+            chk_res = await db.execute(chk_stmt)
+            chk = chk_res.scalar_one_or_none()
+            if not chk or chk.oldest_page_token != "COMPLETED":
+                backfill_count = await fetch_and_ingest_historical_batch(
+                    db=db, account_id=acc.id, max_pages=5, page_size=100
+                )
+
+            count = forward_count + backfill_count
+
             results.append({"email": acc.email_address, "status": "synced", "count": count})
         except Exception as err:
             logger.warning("account_sync_failed", error_type=type(err).__name__)
@@ -283,6 +302,44 @@ async def sync_all_accounts_endpoint(
         )
     except Exception:
         pass
+
+    return {"results": results}
+
+
+@router.post("/deep_sync_all")
+async def deep_sync_all_accounts_endpoint(
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """Performs deep multi-page historical batch ingestion across all active accounts."""
+    stmt = select(GmailAccount).where(
+        GmailAccount.profile_id == settings.local_profile_id,
+        GmailAccount.status == "active",
+    )
+    res = await db.execute(stmt)
+    active_accs = res.scalars().all()
+    from backend.app.services.gmail.sync_service import fetch_and_ingest_historical_batch
+
+    results = []
+    for acc in active_accs:
+        cred_stmt = select(OAuthCredential).where(OAuthCredential.gmail_account_id == acc.id)
+        c_res = await db.execute(cred_stmt)
+        if not c_res.scalar_one_or_none():
+            results.append({"email": acc.email_address, "status": "needs_oauth"})
+            continue
+        try:
+            count = await fetch_and_ingest_historical_batch(
+                db=db, account_id=acc.id, max_pages=20, page_size=100
+            )
+            results.append({"email": acc.email_address, "status": "synced", "count": count})
+        except Exception as err:
+            logger.warning("account_deep_sync_failed", error_type=type(err).__name__, error=str(err))
+            results.append(
+                {
+                    "email": acc.email_address,
+                    "status": "error",
+                    "error": "SYNC_FAILED",
+                }
+            )
 
     return {"results": results}
 
@@ -430,7 +487,7 @@ async def create_sync_job(
             await fetch_and_ingest_messages(db=db, account_id=account.id, max_results=100)
             job = await job_repo.update_job_status(job.id, "completed")
         except Exception as err:
-            logger.warning("account_sync_failed", error_type=type(err).__name__)
+            logger.warning("account_sync_failed", error_type=type(err).__name__, error_message=str(err))
             refresh_failed = isinstance(err, AppError) and err.code == "GMAIL_AUTH_REFRESH_FAILED"
             job = await job_repo.update_job_status(
                 job.id,

@@ -145,6 +145,13 @@ async def _process_batch(
         for email in emails:
             use_cloud = cloud_ready and not EmailIntelligenceService.is_cloud_rate_limited()
 
+            # Guard against local CPU exhaustion during large batch ingestion:
+            # If cloud is not configured and email already has valid category heuristics,
+            # only run heavy local Ollama on unread or priority emails.
+            if not use_cloud and not email.is_unread and not email.is_urgent and email.ai_category:
+                email.ai_enriched_at = datetime.now(UTC)
+                continue
+
             # 1. Semantic Analysis
             analysis = await EmailIntelligenceService.analyze_email(
                 subject=email.subject,
@@ -178,8 +185,8 @@ async def _process_batch(
             email.ai_enriched_at = datetime.now(UTC)
             email.ai_confidence = 0.92 if (ollama_ready or cloud_ready) else 0.65
 
-            # 2. Vector Embedding Generation if Ollama is online
-            if ollama_ready:
+            # 2. Vector Embedding Generation if Ollama is online (targeted to unread or priority emails to prevent CPU pinning)
+            if ollama_ready and (email.is_unread or email.is_urgent or email.needs_reply_soon):
                 try:
                     embed_text = f"{email.subject or ''}\n{email.snippet or (email.body_text or '')[:400]}"
                     if embed_text.strip():

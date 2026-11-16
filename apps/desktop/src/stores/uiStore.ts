@@ -14,6 +14,7 @@ interface UIState {
   isSidebarCollapsed: boolean;
   isTasksOpen: boolean;
   isAssistantOpen: boolean;
+  rightPanelWidth: number;
   assistantPrivacyMode: "local_only" | "cloud_allowed";
   isBrainConsoleOpen: boolean;
   syncNotice: { kind: "success" | "error"; message: string } | null;
@@ -25,6 +26,7 @@ interface UIState {
   setIsSidebarCollapsed: (collapsed: boolean | ((prev: boolean) => boolean)) => void;
   setIsTasksOpen: (open: boolean | ((prev: boolean) => boolean)) => void;
   setIsAssistantOpen: (open: boolean | ((prev: boolean) => boolean)) => void;
+  setRightPanelWidth: (width: number) => void;
   setAssistantPrivacyMode: (mode: "local_only" | "cloud_allowed") => void;
   setIsBrainConsoleOpen: (open: boolean) => void;
   setSyncNotice: (notice: { kind: "success" | "error"; message: string } | null) => void;
@@ -37,6 +39,10 @@ export const useUIStore = create<UIState>((set) => ({
   isSidebarCollapsed: false,
   isTasksOpen: false,
   isAssistantOpen: false,
+  rightPanelWidth: (() => {
+    const saved = localStorage.getItem("zeny_right_panel_width");
+    return saved ? Number(saved) : 420;
+  })(),
   assistantPrivacyMode: "local_only",
   isBrainConsoleOpen: false,
   syncNotice: null,
@@ -60,13 +66,25 @@ export const useUIStore = create<UIState>((set) => ({
       isSidebarCollapsed: typeof collapsed === "function" ? collapsed(state.isSidebarCollapsed) : collapsed,
     })),
   setIsTasksOpen: (open) =>
-    set((state) => ({
-      isTasksOpen: typeof open === "function" ? open(state.isTasksOpen) : open,
-    })),
+    set((state) => {
+      const next = typeof open === "function" ? open(state.isTasksOpen) : open;
+      return {
+        isTasksOpen: next,
+        ...(next ? { isAssistantOpen: false } : {}),
+      };
+    }),
   setIsAssistantOpen: (open) =>
-    set((state) => ({
-      isAssistantOpen: typeof open === "function" ? open(state.isAssistantOpen) : open,
-    })),
+    set((state) => {
+      const next = typeof open === "function" ? open(state.isAssistantOpen) : open;
+      return {
+        isAssistantOpen: next,
+        ...(next ? { isTasksOpen: false } : {}),
+      };
+    }),
+  setRightPanelWidth: (width) => {
+    localStorage.setItem("zeny_right_panel_width", String(width));
+    set({ rightPanelWidth: width });
+  },
   setAssistantPrivacyMode: (mode) => set({ assistantPrivacyMode: mode }),
   setIsBrainConsoleOpen: (open) => set({ isBrainConsoleOpen: open }),
   setSyncNotice: (notice) => set({ syncNotice: notice }),

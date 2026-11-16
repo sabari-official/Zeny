@@ -18,6 +18,10 @@ import {
   Sparkles,
   Database,
   UserCheck,
+  Sliders,
+  Bell,
+  Clock,
+  Eye,
 } from "lucide-react";
 import { secureFetch } from "../../services/apiClient";
 
@@ -123,9 +127,17 @@ export const BrainConsoleView: React.FC<BrainConsoleViewProps> = ({
   theme = "light",
   onToggleTheme,
 }) => {
-  const [activeTab, setActiveTab] = useState<"accounts" | "sync_storage" | "privacy">("accounts");
+  const [activeTab, setActiveTab] = useState<"accounts" | "preferences" | "sync_storage" | "privacy">("accounts");
   const [data, setData] = useState<BrainStatusData | null>(null);
   const [credData, setCredData] = useState<CredentialsStatusData | null>(null);
+
+  // Visual & Operational Preferences
+  const [density, setDensity] = useState(() => localStorage.getItem("zeny_density") || "comfortable");
+  const [assistantDefaultMode, setAssistantDefaultMode] = useState(
+    () => localStorage.getItem("zeny_assistant_default_mode") || "fast"
+  );
+  const [syncCadence, setSyncCadence] = useState(() => Number(localStorage.getItem("zeny_sync_interval") || 5));
+  const [toastDuration, setToastDuration] = useState(() => Number(localStorage.getItem("zeny_toast_duration") || 5));
 
   // Form states
   const [configPathInput, setConfigPathInput] = useState("");
@@ -286,23 +298,32 @@ export const BrainConsoleView: React.FC<BrainConsoleViewProps> = ({
         <div className="flex items-center gap-1 bg-muted p-1 rounded-xl border border-border">
           <button
             onClick={() => setActiveTab("accounts")}
-            className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-              activeTab === "accounts"
-                ? "bg-card text-primary shadow-2xs font-bold"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
+            className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${activeTab === "accounts"
+              ? "bg-card text-primary shadow-2xs font-bold"
+              : "text-muted-foreground hover:text-foreground"
+              }`}
           >
             <UserCheck className="w-4 h-4" />
             <span>Accounts &amp; Sign-In</span>
           </button>
 
           <button
+            onClick={() => setActiveTab("preferences")}
+            className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${activeTab === "preferences"
+              ? "bg-card text-primary shadow-2xs font-bold"
+              : "text-muted-foreground hover:text-foreground"
+              }`}
+          >
+            <Sliders className="w-4 h-4" />
+            <span>Display &amp; Preferences</span>
+          </button>
+
+          <button
             onClick={() => setActiveTab("sync_storage")}
-            className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-              activeTab === "sync_storage"
-                ? "bg-card text-primary shadow-2xs font-bold"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
+            className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${activeTab === "sync_storage"
+              ? "bg-card text-primary shadow-2xs font-bold"
+              : "text-muted-foreground hover:text-foreground"
+              }`}
           >
             <RefreshCw className="w-4 h-4" />
             <span>Sync &amp; Storage</span>
@@ -310,11 +331,10 @@ export const BrainConsoleView: React.FC<BrainConsoleViewProps> = ({
 
           <button
             onClick={() => setActiveTab("privacy")}
-            className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-              activeTab === "privacy"
-                ? "bg-card text-primary shadow-2xs font-bold"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
+            className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${activeTab === "privacy"
+              ? "bg-card text-primary shadow-2xs font-bold"
+              : "text-muted-foreground hover:text-foreground"
+              }`}
           >
             <ShieldCheck className="w-4 h-4" />
             <span>Privacy &amp; Security</span>
@@ -355,11 +375,10 @@ export const BrainConsoleView: React.FC<BrainConsoleViewProps> = ({
       {/* Global Status Banner */}
       {statusMessage && (
         <div
-          className={`px-6 py-2.5 text-xs font-medium flex items-center gap-2 transition-all shrink-0 ${
-            statusMessage.type === "success"
-              ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-b border-emerald-500/20"
-              : "bg-destructive/10 text-destructive border-b border-destructive/20"
-          }`}
+          className={`px-6 py-2.5 text-xs font-medium flex items-center gap-2 transition-all shrink-0 ${statusMessage.type === "success"
+            ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-b border-emerald-500/20"
+            : "bg-destructive/10 text-destructive border-b border-destructive/20"
+            }`}
         >
           {statusMessage.type === "success" ? (
             <CheckCircle2 className="w-4 h-4 shrink-0" />
@@ -414,7 +433,11 @@ export const BrainConsoleView: React.FC<BrainConsoleViewProps> = ({
                             <div>
                               <div className="text-xs font-bold text-foreground">{acc.email_address}</div>
                               <div className="text-[10px] text-muted-foreground flex items-center gap-2">
-                                <span>Read-Only Access</span>
+                                <span>
+                                  {acc.granted_scopes && acc.granted_scopes.some((s) => s.includes("send"))
+                                    ? "Full Send & Read Access"
+                                    : "Inbox & Read Access"}
+                                </span>
                                 <span>•</span>
                                 <span className="text-emerald-600 dark:text-emerald-400 font-medium">Ready</span>
                               </div>
@@ -490,11 +513,10 @@ export const BrainConsoleView: React.FC<BrainConsoleViewProps> = ({
                       </div>
                     </div>
                     <span
-                      className={`text-[10px] px-2.5 py-1 rounded-full font-bold uppercase tracking-wider border ${
-                        credData?.google_oauth_configured
-                          ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-600 dark:text-emerald-300"
-                          : "bg-amber-500/10 border-amber-500/20 text-amber-600 dark:text-amber-300"
-                      }`}
+                      className={`text-[10px] px-2.5 py-1 rounded-full font-bold uppercase tracking-wider border ${credData?.google_oauth_configured
+                        ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-600 dark:text-emerald-300"
+                        : "bg-amber-500/10 border-amber-500/20 text-amber-600 dark:text-amber-300"
+                        }`}
                     >
                       {credData?.google_oauth_configured ? "Ready" : "Config Needed"}
                     </span>
@@ -558,6 +580,244 @@ export const BrainConsoleView: React.FC<BrainConsoleViewProps> = ({
                       )}
                     </div>
                   </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ========================================================================= */}
+        {/* TAB: DISPLAY & PREFERENCES                                                */}
+        {/* ========================================================================= */}
+        {activeTab === "preferences" && (
+          <div className="space-y-6 animate-in fade-in duration-200">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              {/* Appearance & Theme */}
+              <div className="p-6 bg-card rounded-2xl border border-border shadow-2xs space-y-4">
+                <div className="flex items-center justify-between border-b border-border pb-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-foreground">Theme &amp; Appearance</h3>
+                    <p className="text-xs text-muted-foreground mt-0.5">Customize workspace colors and visual style</p>
+                  </div>
+                  <Sun className="w-4 h-4 text-primary" />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (theme !== "light") onToggleTheme?.();
+                    }}
+                    className={`p-3.5 rounded-xl border flex items-center justify-between transition-all cursor-pointer ${theme === "light"
+                      ? "border-primary bg-primary/10 text-primary shadow-xs ring-1 ring-primary"
+                      : "border-border bg-muted/40 text-muted-foreground hover:text-foreground"
+                      }`}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <Sun className="w-4 h-4 text-amber-500" />
+                      <div className="text-left">
+                        <div className="text-xs font-bold text-foreground">Light</div>
+                        <div className="text-[10px] text-muted-foreground">Crisp daylight</div>
+                      </div>
+                    </div>
+                    {theme === "light" && <Check className="w-3.5 h-3.5 text-primary" />}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (theme !== "dark") onToggleTheme?.();
+                    }}
+                    className={`p-3.5 rounded-xl border flex items-center justify-between transition-all cursor-pointer ${theme === "dark"
+                      ? "border-primary bg-primary/10 text-primary shadow-xs ring-1 ring-primary"
+                      : "border-border bg-muted/40 text-muted-foreground hover:text-foreground"
+                      }`}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <Moon className="w-4 h-4 text-indigo-400" />
+                      <div className="text-left">
+                        <div className="text-xs font-bold text-foreground">Dark</div>
+                        <div className="text-[10px] text-muted-foreground">Obsidian contrast</div>
+                      </div>
+                    </div>
+                    {theme === "dark" && <Check className="w-3.5 h-3.5 text-primary" />}
+                  </button>
+                </div>
+              </div>
+
+              {/* Email Stream Density */}
+              <div className="p-6 bg-card rounded-2xl border border-border shadow-2xs space-y-4">
+                <div className="flex items-center justify-between border-b border-border pb-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-foreground">Email Stream Density</h3>
+                    <p className="text-xs text-muted-foreground mt-0.5">Control message spacing and information density</p>
+                  </div>
+                  <Eye className="w-4 h-4 text-primary" />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDensity("comfortable");
+                      localStorage.setItem("zeny_density", "comfortable");
+                      showStatus("Switched to Comfortable Density");
+                    }}
+                    className={`p-3.5 rounded-xl border flex items-center justify-between transition-all cursor-pointer ${density === "comfortable"
+                      ? "border-primary bg-primary/10 text-primary shadow-xs ring-1 ring-primary"
+                      : "border-border bg-muted/40 text-muted-foreground hover:text-foreground"
+                      }`}
+                  >
+                    <div className="text-left">
+                      <div className="text-xs font-bold text-foreground">Comfortable</div>
+                      <div className="text-[10px] text-muted-foreground mt-0.5">Cards with snippets &amp; tags</div>
+                    </div>
+                    {density === "comfortable" && <Check className="w-3.5 h-3.5 text-primary" />}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDensity("compact");
+                      localStorage.setItem("zeny_density", "compact");
+                      showStatus("Switched to Compact Density");
+                    }}
+                    className={`p-3.5 rounded-xl border flex items-center justify-between transition-all cursor-pointer ${density === "compact"
+                      ? "border-primary bg-primary/10 text-primary shadow-xs ring-1 ring-primary"
+                      : "border-border bg-muted/40 text-muted-foreground hover:text-foreground"
+                      }`}
+                  >
+                    <div className="text-left">
+                      <div className="text-xs font-bold text-foreground">Compact</div>
+                      <div className="text-[10px] text-muted-foreground mt-0.5">Dense high-speed rows</div>
+                    </div>
+                    {density === "compact" && <Check className="w-3.5 h-3.5 text-primary" />}
+                  </button>
+                </div>
+              </div>
+
+              {/* Zendaya Assistant Default Mode */}
+              <div className="p-6 bg-card rounded-2xl border border-border shadow-2xs space-y-4">
+                <div className="flex items-center justify-between border-b border-border pb-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-foreground">Zendaya Default Engine</h3>
+                    <p className="text-xs text-muted-foreground mt-0.5">Select preferred intelligence engine for your assistant</p>
+                  </div>
+                  <Sparkles className="w-4 h-4 text-primary" />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAssistantDefaultMode("fast");
+                      localStorage.setItem("zeny_assistant_default_mode", "fast");
+                      showStatus("Zendaya Fast set as default engine");
+                    }}
+                    className={`p-3.5 rounded-xl border flex items-center justify-between transition-all cursor-pointer ${assistantDefaultMode === "fast"
+                      ? "border-primary bg-primary/10 text-primary shadow-xs ring-1 ring-primary"
+                      : "border-border bg-muted/40 text-muted-foreground hover:text-foreground"
+                      }`}
+                  >
+                    <div className="text-left">
+                      <div className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                        <span>⚡ Fast</span>
+                        <span className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-muted text-muted-foreground font-semibold">Local</span>
+                      </div>
+                      <div className="text-[10px] text-muted-foreground mt-0.5">Instant offline responses</div>
+                    </div>
+                    {assistantDefaultMode === "fast" && <Check className="w-3.5 h-3.5 text-primary" />}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAssistantDefaultMode("deep");
+                      localStorage.setItem("zeny_assistant_default_mode", "deep");
+                      showStatus("Zendaya Deep set as default engine");
+                    }}
+                    className={`p-3.5 rounded-xl border flex items-center justify-between transition-all cursor-pointer ${assistantDefaultMode === "deep"
+                      ? "border-primary bg-primary/10 text-primary shadow-xs ring-1 ring-primary"
+                      : "border-border bg-muted/40 text-muted-foreground hover:text-foreground"
+                      }`}
+                  >
+                    <div className="text-left">
+                      <div className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                        <span>✨ Deep</span>
+                        <span className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-amber-500/10 text-amber-500 font-semibold">Cloud</span>
+                      </div>
+                      <div className="text-[10px] text-muted-foreground mt-0.5">Multi-step deep reasoning</div>
+                    </div>
+                    {assistantDefaultMode === "deep" && <Check className="w-3.5 h-3.5 text-primary" />}
+                  </button>
+                </div>
+              </div>
+
+              {/* Automatic Sync Frequency */}
+              <div className="p-6 bg-card rounded-2xl border border-border shadow-2xs space-y-4">
+                <div className="flex items-center justify-between border-b border-border pb-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-foreground">Automatic Sync Cadence</h3>
+                    <p className="text-xs text-muted-foreground mt-0.5">Background polling interval for new messages</p>
+                  </div>
+                  <Clock className="w-4 h-4 text-primary" />
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {[
+                    { label: "Manual Only", val: 0 },
+                    { label: "2 Mins", val: 2 },
+                    { label: "5 Mins", val: 5 },
+                    { label: "15 Mins", val: 15 },
+                    { label: "30 Mins", val: 30 },
+                  ].map((opt) => (
+                    <button
+                      key={opt.val}
+                      type="button"
+                      onClick={() => {
+                        setSyncCadence(opt.val);
+                        localStorage.setItem("zeny_sync_interval", String(opt.val));
+                        showStatus(`Sync interval updated: ${opt.label}`);
+                      }}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${syncCadence === opt.val
+                        ? "bg-primary text-primary-foreground shadow-xs font-bold"
+                        : "bg-muted text-muted-foreground hover:text-foreground hover:bg-muted/80"
+                        }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Toast Notification Duration */}
+              <div className="p-6 bg-card rounded-2xl border border-border shadow-2xs space-y-4 md:col-span-2">
+                <div className="flex items-center justify-between border-b border-border pb-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-foreground">Real-Time Notification Dismiss Timeout</h3>
+                    <p className="text-xs text-muted-foreground mt-0.5">Control how many seconds floating alert beacons stay on screen</p>
+                  </div>
+                  <Bell className="w-4 h-4 text-primary" />
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {[
+                    { label: "Quick (3 Seconds)", val: 3 },
+                    { label: "Standard (5 Seconds)", val: 5 },
+                    { label: "Extended (8 Seconds)", val: 8 },
+                    { label: "Persistent (12 Seconds)", val: 12 },
+                  ].map((opt) => (
+                    <button
+                      key={opt.val}
+                      type="button"
+                      onClick={() => {
+                        setToastDuration(opt.val);
+                        localStorage.setItem("zeny_toast_duration", String(opt.val));
+                        showStatus(`Notification duration set to ${opt.val} seconds`);
+                      }}
+                      className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${toastDuration === opt.val
+                        ? "bg-primary text-primary-foreground shadow-xs font-bold"
+                        : "bg-muted text-muted-foreground hover:text-foreground hover:bg-muted/80"
+                        }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
                 </div>
               </div>
             </div>
@@ -667,42 +927,6 @@ export const BrainConsoleView: React.FC<BrainConsoleViewProps> = ({
               </div>
             </div>
 
-            {/* Appearance Preference Card */}
-            <div className="p-6 bg-card rounded-2xl border border-border shadow-2xs flex items-center justify-between">
-              <div>
-                <h3 className="text-sm font-bold text-foreground">Appearance &amp; Theme</h3>
-                <p className="text-xs text-muted-foreground mt-0.5">
-                  Choose between comfortable light mode and high-contrast dark mode
-                </p>
-              </div>
-
-              <div className="flex items-center gap-2 bg-muted p-1 rounded-xl border border-border">
-                <button
-                  type="button"
-                  onClick={() => theme === "dark" && onToggleTheme?.()}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                    theme === "light"
-                      ? "bg-card text-primary shadow-xs font-bold"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  <Sun className="w-3.5 h-3.5 text-amber-500" />
-                  <span>Light Theme</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => theme === "light" && onToggleTheme?.()}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                    theme === "dark"
-                      ? "bg-card text-primary shadow-xs font-bold"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  <Moon className="w-3.5 h-3.5 text-primary" />
-                  <span>Dark Theme</span>
-                </button>
-              </div>
-            </div>
 
             {/* Recent Activity Table */}
             <div className="p-6 bg-card rounded-2xl border border-border shadow-2xs flex flex-col gap-4">
@@ -730,13 +954,12 @@ export const BrainConsoleView: React.FC<BrainConsoleViewProps> = ({
                           <td className="py-3 px-4 font-semibold text-foreground">{job.type}</td>
                           <td className="py-3 px-4">
                             <span
-                              className={`text-[10px] px-2.5 py-0.5 rounded-full font-bold border ${
-                                job.status === "completed"
-                                  ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-600 dark:text-emerald-300"
-                                  : job.status === "running"
+                              className={`text-[10px] px-2.5 py-0.5 rounded-full font-bold border ${job.status === "completed"
+                                ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-600 dark:text-emerald-300"
+                                : job.status === "running"
                                   ? "bg-primary/10 border-primary/20 text-primary"
                                   : "bg-amber-500/10 border-amber-500/20 text-amber-600 dark:text-amber-300"
-                              }`}
+                                }`}
                             >
                               {job.status.toUpperCase()}
                             </span>
@@ -819,11 +1042,10 @@ export const BrainConsoleView: React.FC<BrainConsoleViewProps> = ({
                           <td className="py-3 px-4 font-medium text-primary font-mono">{m.assigned_model}</td>
                           <td className="py-3 px-4">
                             <span
-                              className={`text-[10px] px-2.5 py-0.5 rounded-full font-semibold border ${
-                                m.provider.toLowerCase().includes("local") || m.provider.toLowerCase().includes("ollama")
-                                  ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-600 dark:text-emerald-300"
-                                  : "bg-primary/10 border-primary/20 text-primary"
-                              }`}
+                              className={`text-[10px] px-2.5 py-0.5 rounded-full font-semibold border ${m.provider.toLowerCase().includes("local") || m.provider.toLowerCase().includes("ollama")
+                                ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-600 dark:text-emerald-300"
+                                : "bg-primary/10 border-primary/20 text-primary"
+                                }`}
                             >
                               {m.provider.toLowerCase().includes("local") || m.provider.toLowerCase().includes("ollama") ? "On-Device" : "Cloud"}
                             </span>

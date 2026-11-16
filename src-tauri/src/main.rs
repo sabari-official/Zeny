@@ -17,7 +17,10 @@ use std::{
     sync::{Arc, Mutex, RwLock},
     time::Duration,
 };
-use tauri::{Manager, RunEvent, State};
+use tauri::{
+    LogicalSize, Manager, PhysicalPosition, PhysicalSize, Position, RunEvent, Size, State,
+    WebviewWindow,
+};
 use tauri_plugin_shell::{
     process::{CommandChild, CommandEvent},
     ShellExt,
@@ -49,7 +52,7 @@ struct SidecarConnection {
 struct AppState {
     app_handle: tauri::AppHandle,
     client: Client,
-    connection: RwLock<SidecarConnection>,
+    connection: RwLock<Option<SidecarConnection>>,
     sidecar: Mutex<Option<CommandChild>>,
     is_shutting_down: Arc<AtomicBool>,
 }
@@ -309,7 +312,7 @@ async fn restart_sidecar_supervisor(
             Ok((new_child, new_conn, new_events)) => {
                 if let Some(state) = app.try_state::<AppState>() {
                     if let Ok(mut conn_lock) = state.connection.write() {
-                        *conn_lock = new_conn.clone();
+                        *conn_lock = Some(new_conn.clone());
                     }
                     if let Ok(mut child_lock) = state.sidecar.lock() {
                         *child_lock = Some(new_child);
@@ -328,25 +331,33 @@ async fn restart_sidecar_supervisor(
     eprintln!("[watchdog] Supervisor could not restore sidecar after 5 attempts.");
 }
 
-async fn start_sidecar(app: &tauri::AppHandle) -> Result<AppState, IoError> {
-    let client = Client::builder()
-        .connect_timeout(Duration::from_secs(2))
-        .timeout(Duration::from_secs(300))
-        .build()
-        .map_err(|err| io_error(format!("Could not initialize the local API client: {err}")))?;
+async fn init_sidecar_background(app: tauri::AppHandle, is_shutting_down: Arc<AtomicBool>) {
+    let client = {
+        let state = match app.try_state::<AppState>() {
+            Some(s) => s,
+            None => return,
+        };
+        state.client.clone()
+    };
 
-    let is_shutting_down = Arc::new(AtomicBool::new(false));
-    let (child, conn, events) = spawn_and_verify_sidecar(app, &client).await?;
-
-    attach_watchdog(app.clone(), events, Arc::clone(&is_shutting_down));
-
-    Ok(AppState {
-        app_handle: app.clone(),
-        client,
-        connection: RwLock::new(conn),
-        sidecar: Mutex::new(Some(child)),
-        is_shutting_down,
-    })
+    println!("[sidecar] Spawning backend sidecar in background...");
+    match spawn_and_verify_sidecar(&app, &client).await {
+        Ok((child, conn, events)) => {
+            if let Some(state) = app.try_state::<AppState>() {
+                if let Ok(mut conn_lock) = state.connection.write() {
+                    *conn_lock = Some(conn.clone());
+                }
+                if let Ok(mut child_lock) = state.sidecar.lock() {
+                    *child_lock = Some(child);
+                }
+                println!("[sidecar] Backend verified and active at {}", conn.base_url);
+            }
+            attach_watchdog(app, events, is_shutting_down);
+        }
+        Err(err) => {
+            eprintln!("[sidecar] Failed to start backend sidecar: {}", err);
+        }
+    }
 }
 
 async fn tokio_sleep(duration: Duration) {
@@ -397,13 +408,25 @@ async fn download_attachment(
         return Err("This API operation is not available from the desktop UI.".to_owned());
     }
 
-    let (base_url, session_secret) = {
-        let conn = state
-            .connection
-            .read()
-            .map_err(|_| "Sidecar lock poisoned.".to_owned())?;
-        (conn.base_url.clone(), conn.session_secret.clone())
+    let conn = {
+        let mut conn_opt = state.connection.read().ok().and_then(|c| c.clone());
+        if conn_opt.is_none() {
+            for _ in 0..20 {
+                tokio_sleep(Duration::from_millis(500)).await;
+                conn_opt = state.connection.read().ok().and_then(|c| c.clone());
+                if conn_opt.is_some() {
+                    break;
+                }
+            }
+        }
+        conn_opt
     };
+
+    let Some(conn) = conn else {
+        return Err("The local backend is currently initializing. Please try again in a moment.".to_owned());
+    };
+
+    let (base_url, session_secret) = (conn.base_url, conn.session_secret);
 
     let response = state
         .client
@@ -449,13 +472,35 @@ async fn api_request(
         return Err("Unsupported API method.".to_owned());
     }
 
-    let (base_url, session_secret) = {
-        let conn = state
-            .connection
-            .read()
-            .map_err(|_| "Sidecar lock poisoned.".to_owned())?;
-        (conn.base_url.clone(), conn.session_secret.clone())
+    let conn = {
+        let mut conn_opt = state.connection.read().ok().and_then(|c| c.clone());
+        if conn_opt.is_none() {
+            if endpoint == "/api/v1/health" {
+                return Ok(ApiResponse {
+                    status: 503,
+                    body: serde_json::json!({
+                        "status": "starting",
+                        "healthy": false,
+                        "message": "Initializing local services..."
+                    }),
+                });
+            }
+            for _ in 0..20 {
+                tokio_sleep(Duration::from_millis(500)).await;
+                conn_opt = state.connection.read().ok().and_then(|c| c.clone());
+                if conn_opt.is_some() {
+                    break;
+                }
+            }
+        }
+        conn_opt
     };
+
+    let Some(conn) = conn else {
+        return Err("The local backend is currently initializing. Please try again in a moment.".to_owned());
+    };
+
+    let (base_url, session_secret) = (conn.base_url, conn.session_secret);
 
     let mut request = state
         .client
@@ -590,13 +635,206 @@ fn valid_query(query: &str) -> bool {
     true
 }
 
+#[tauri::command]
+fn get_launch_mode() -> String {
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--dispatch-only" || a == "--startup" || a == "-d") {
+        "dispatch_only".to_string()
+    } else {
+        "normal".to_string()
+    }
+}
+
+#[tauri::command]
+async fn switch_to_dispatch_mode(window: WebviewWindow) -> Result<(), String> {
+    let _ = window.set_always_on_top(true);
+    let _ = window.set_resizable(false);
+    if let Ok(Some(monitor)) = window.current_monitor() {
+        let size = monitor.size();
+        let scale = monitor.scale_factor();
+        let card_w = (400.0 * scale) as i32;
+        let card_h = (540.0 * scale) as i32;
+        let margin_x = (24.0 * scale) as i32;
+        let margin_y = (60.0 * scale) as i32;
+        let pos_x = (size.width as i32) - card_w - margin_x;
+        let pos_y = (size.height as i32) - card_h - margin_y;
+        let _ = window.set_size(Size::Physical(PhysicalSize {
+            width: card_w as u32,
+            height: card_h as u32,
+        }));
+        let _ = window.set_position(Position::Physical(PhysicalPosition { x: pos_x, y: pos_y }));
+    } else {
+        let _ = window.set_size(Size::Logical(LogicalSize {
+            width: 400.0,
+            height: 540.0,
+        }));
+    }
+    let _ = window.set_focus();
+    Ok(())
+}
+
+#[tauri::command]
+async fn expand_to_full_workspace(window: WebviewWindow) -> Result<(), String> {
+    let _ = window.set_always_on_top(false);
+    let _ = window.set_resizable(true);
+    let _ = window.set_size(Size::Logical(LogicalSize {
+        width: 1280.0,
+        height: 800.0,
+    }));
+    let _ = window.center();
+    let _ = window.set_focus();
+    Ok(())
+}
+
+#[tauri::command]
+async fn dismiss_dispatch(window: WebviewWindow) -> Result<(), String> {
+    let _ = window.close();
+    Ok(())
+}
+
+#[tauri::command]
+fn get_startup_dispatch_status() -> bool {
+    let output = std::process::Command::new("reg")
+        .args(&[
+            "query",
+            "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+            "/v",
+            "ZenyDailyBriefing",
+        ])
+        .output();
+    if let Ok(out) = output {
+        if out.status.success() {
+            return true;
+        }
+    }
+    let legacy_output = std::process::Command::new("reg")
+        .args(&[
+            "query",
+            "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+            "/v",
+            "ZenyMorningDispatch",
+        ])
+        .output();
+    match legacy_output {
+        Ok(out) => out.status.success(),
+        Err(_) => false,
+    }
+}
+
+#[tauri::command]
+fn set_startup_dispatch(enable: bool) -> Result<bool, String> {
+    if enable {
+        let current_exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let exe_path = current_exe.to_string_lossy().to_string();
+        let reg_value = format!("\"{}\" --dispatch-only", exe_path);
+        let output = std::process::Command::new("reg")
+            .args(&[
+                "add",
+                "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+                "/v",
+                "ZenyDailyBriefing",
+                "/t",
+                "REG_SZ",
+                "/d",
+                &reg_value,
+                "/f",
+            ])
+            .output()
+            .map_err(|e| e.to_string())?;
+        if !output.status.success() {
+            return Err("Failed to register startup dispatch in Windows registry.".to_string());
+        }
+        // Clean up legacy key if present
+        let _ = std::process::Command::new("reg")
+            .args(&[
+                "delete",
+                "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+                "/v",
+                "ZenyMorningDispatch",
+                "/f",
+            ])
+            .output();
+        Ok(true)
+    } else {
+        let _ = std::process::Command::new("reg")
+            .args(&[
+                "delete",
+                "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+                "/v",
+                "ZenyDailyBriefing",
+                "/f",
+            ])
+            .output();
+        let _ = std::process::Command::new("reg")
+            .args(&[
+                "delete",
+                "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+                "/v",
+                "ZenyMorningDispatch",
+                "/f",
+            ])
+            .output();
+        Ok(false)
+    }
+}
+
 fn main() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
-        .invoke_handler(tauri::generate_handler![api_request, download_attachment])
+        .invoke_handler(tauri::generate_handler![
+            api_request,
+            download_attachment,
+            get_launch_mode,
+            switch_to_dispatch_mode,
+            expand_to_full_workspace,
+            dismiss_dispatch,
+            get_startup_dispatch_status,
+            set_startup_dispatch,
+        ])
         .setup(|app| {
-            let state = tauri::async_runtime::block_on(start_sidecar(app.handle()))?;
+            let is_startup_dispatch = std::env::args().any(|a| a == "--dispatch-only" || a == "--startup" || a == "-d");
+            if is_startup_dispatch {
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.set_always_on_top(true);
+                    let _ = win.set_resizable(false);
+                    if let Ok(Some(monitor)) = win.current_monitor() {
+                        let size = monitor.size();
+                        let scale = monitor.scale_factor();
+                        let card_w = (400.0 * scale) as i32;
+                        let card_h = (540.0 * scale) as i32;
+                        let margin_x = (24.0 * scale) as i32;
+                        let margin_y = (60.0 * scale) as i32;
+                        let pos_x = (size.width as i32) - card_w - margin_x;
+                        let pos_y = (size.height as i32) - card_h - margin_y;
+                        let _ = win.set_size(Size::Physical(PhysicalSize {
+                            width: card_w as u32,
+                            height: card_h as u32,
+                        }));
+                        let _ = win.set_position(Position::Physical(PhysicalPosition { x: pos_x, y: pos_y }));
+                    }
+                }
+            }
+            let client = Client::builder()
+                .connect_timeout(Duration::from_secs(2))
+                .timeout(Duration::from_secs(300))
+                .build()
+                .map_err(|err| io_error(format!("Could not initialize the local API client: {err}")))?;
+
+            let is_shutting_down = Arc::new(AtomicBool::new(false));
+            let state = AppState {
+                app_handle: app.handle().clone(),
+                client,
+                connection: RwLock::new(None),
+                sidecar: Mutex::new(None),
+                is_shutting_down: Arc::clone(&is_shutting_down),
+            };
             app.manage(state);
+
+            let app_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                init_sidecar_background(app_handle, is_shutting_down).await;
+            });
+
             Ok(())
         });
 

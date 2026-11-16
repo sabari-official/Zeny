@@ -1,10 +1,12 @@
-import React from "react";
-import { Eye, RotateCw, ArrowUpDown, ChevronLeft, ChevronRight } from "lucide-react";
+﻿import React from "react";
+import { RotateCw, ArrowUpDown, ChevronLeft, ChevronRight, Download } from "lucide-react";
 
 interface ToolbarProps {
   totalCount: number;
   onRefresh: () => void;
   isRefreshing?: boolean;
+  onDeepSync?: () => void;
+  isDeepSyncing?: boolean;
   sortBy?: string;
   onSortChange?: (sort: string) => void;
   pageNumber?: number;
@@ -18,6 +20,8 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   totalCount,
   onRefresh,
   isRefreshing = false,
+  onDeepSync,
+  isDeepSyncing = false,
   sortBy = "newest",
   onSortChange,
   pageNumber,
@@ -27,7 +31,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   onNextPage,
 }) => (
   <div className="h-12 px-4 flex items-center justify-between bg-card border-b border-border select-none text-muted-foreground transition-colors duration-200">
-    <div className="flex items-center gap-3">
+    <div className="flex items-center gap-2.5">
       <button
         type="button"
         onClick={onRefresh}
@@ -38,9 +42,18 @@ export const Toolbar: React.FC<ToolbarProps> = ({
         <RotateCw className={`w-4 h-4 ${isRefreshing ? "animate-spin text-primary" : ""}`} />
       </button>
 
-      <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 border border-primary/20 px-2.5 py-1 text-[11px] font-medium text-primary">
-        <Eye className="h-3.5 w-3.5" /> Safe Read-Only
-      </span>
+      {onDeepSync && (
+        <button
+          type="button"
+          onClick={onDeepSync}
+          disabled={isDeepSyncing || isRefreshing}
+          className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-primary/10 hover:bg-primary/20 text-primary text-xs font-semibold border border-primary/20 transition-all disabled:opacity-50 cursor-pointer shadow-2xs"
+          title="Load more older emails into your inbox"
+        >
+          <Download className={`w-3.5 h-3.5 ${isDeepSyncing ? "animate-bounce" : ""}`} />
+          <span>{isDeepSyncing ? "Loading..." : "Load Older Mail"}</span>
+        </button>
+      )}
 
       {onSortChange && (
         <label className="flex items-center gap-1 bg-muted/40 border border-border rounded-xl px-2.5 py-1 text-xs">

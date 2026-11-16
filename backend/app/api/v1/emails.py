@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Response
@@ -67,11 +68,28 @@ class EmailCountsResponse(BaseModel):
     reply_soon: int
 
 
-from sqlalchemy import select
+class CategorySummaryItem(BaseModel):
+    category: str
+    label: str
+    emoji: str
+    total_count: int
+    unread_count: int
+    urgent_count: int
+
+
+from sqlalchemy import case, func, select
 from backend.app.models.account import GmailAccount
 from backend.app.models.email import Email
 from backend.app.services.gmail.outbound import modify_remote_gmail_labels
 from backend.app.services.ai.email_intelligence import EmailIntelligenceService
+
+
+def _format_utc_iso(dt: datetime | None) -> str:
+    if not dt:
+        return datetime.now(timezone.utc).isoformat()
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.isoformat()
 
 
 def _serialize_email_item(e: Email) -> EmailListItem:
@@ -83,7 +101,7 @@ def _serialize_email_item(e: Email) -> EmailListItem:
         from_address=e.from_address,
         subject=e.subject,
         snippet=e.snippet,
-        internal_date=e.internal_date.isoformat(),
+        internal_date=_format_utc_iso(e.internal_date),
         is_unread=e.is_unread,
         is_starred=e.is_starred,
         provider_labels=e.provider_labels or [],
@@ -218,6 +236,104 @@ async def get_email_counts(
         action_required=action_req,
         reply_soon=reply_soon,
     )
+
+
+@router.get("/emails/categories", response_model=list[CategorySummaryItem])
+async def list_email_categories(
+    account_id: uuid.UUID | None = Query(None),
+    db: AsyncSession = Depends(get_db),
+) -> list[CategorySummaryItem]:
+    """Returns dynamic AI categories discovered across emails with unread and total counts."""
+    if account_id:
+        acc = await db.scalar(
+            select(GmailAccount.id).where(
+                GmailAccount.id == account_id,
+                GmailAccount.profile_id == settings.local_profile_id,
+            )
+        )
+        if not acc:
+            return []
+        account_ids = [account_id]
+    else:
+        accts_res = await db.execute(
+            select(GmailAccount.id).where(
+                GmailAccount.profile_id == settings.local_profile_id,
+                GmailAccount.status == "active",
+            )
+        )
+        account_ids = accts_res.scalars().all()
+        if not account_ids:
+            return []
+
+    stmt = (
+        select(
+            Email.ai_category,
+            func.count(Email.id).label("total_count"),
+            func.sum(case((Email.is_unread.is_(True), 1), else_=0)).label("unread_count"),
+            func.sum(case((Email.is_urgent.is_(True), 1), else_=0)).label("urgent_count"),
+        )
+        .where(Email.gmail_account_id.in_(account_ids), Email.ai_category.isnot(None))
+        .group_by(Email.ai_category)
+        .order_by(func.count(Email.id).desc())
+    )
+    res = await db.execute(stmt)
+    rows = res.fetchall()
+
+    CATEGORY_METADATA: dict[str, tuple[str, str]] = {
+        "career_and_professional": ("Jobs & Placements", "🎓"),
+        "finance_and_billing": ("Banking & Bills", "💳"),
+        "development_and_projects": ("DevOps & Cloud", "💻"),
+        "personal_and_social": ("Direct & Social", "💬"),
+        "commerce_and_orders": ("Orders & Shopping", "📦"),
+        "security_and_system": ("Security & Alerts", "🛡️"),
+        "education_and_academics": ("Campus & Learning", "📚"),
+    }
+
+    def canonical_cat(slug: str) -> str:
+        s = slug.lower().strip()
+        if any(k in s for k in ("career", "job", "hiring", "placement", "interview", "resume", "internship")):
+            return "career_and_professional"
+        if any(k in s for k in ("education", "academic", "course", "campus", "exam", "university", "learning")):
+            return "education_and_academics"
+        if any(k in s for k in ("development", "devops", "cloud", "tech", "tool", "project", "code", "github", "bug", "software", "pipeline")):
+            return "development_and_projects"
+        if any(k in s for k in ("finance", "billing", "bank", "bill", "money", "pay", "tax", "invoice", "receipt")):
+            return "finance_and_billing"
+        if any(k in s for k in ("commerce", "order", "shop", "deliver", "shipping", "cart", "store", "purchase")):
+            return "commerce_and_orders"
+        if any(k in s for k in ("security", "alert", "auth", "2fa", "login", "password", "system")):
+            return "security_and_system"
+        if s in CATEGORY_METADATA:
+            return s
+        return "personal_and_social"
+
+    stats_map: dict[str, dict[str, int]] = {
+        k: {"total": 0, "unread": 0, "urgent": 0} for k in CATEGORY_METADATA
+    }
+
+    for cat_slug, total, unread, urgent in rows:
+        if not cat_slug:
+            continue
+        c_slug = canonical_cat(str(cat_slug))
+        if c_slug in stats_map:
+            stats_map[c_slug]["total"] += int(total or 0)
+            stats_map[c_slug]["unread"] += int(unread or 0)
+            stats_map[c_slug]["urgent"] += int(urgent or 0)
+
+    result: list[CategorySummaryItem] = []
+    for slug, (label, emoji) in CATEGORY_METADATA.items():
+        stats = stats_map[slug]
+        result.append(
+            CategorySummaryItem(
+                category=slug,
+                label=label,
+                emoji=emoji,
+                total_count=stats["total"],
+                unread_count=stats["unread"],
+                urgent_count=stats["urgent"],
+            )
+        )
+    return result
 
 
 @router.patch("/emails/{email_id}/toggle-star")
@@ -463,7 +579,7 @@ async def get_email(
         from_address=email.from_address,
         subject=email.subject,
         snippet=email.snippet,
-        internal_date=email.internal_date.isoformat(),
+        internal_date=_format_utc_iso(email.internal_date),
         is_unread=email.is_unread,
         is_starred=email.is_starred,
         provider_labels=email.provider_labels or [],
@@ -524,7 +640,7 @@ async def get_thread(
                 from_address=m.from_address,
                 subject=m.subject,
                 snippet=m.snippet,
-                internal_date=m.internal_date.isoformat(),
+                internal_date=_format_utc_iso(m.internal_date),
                 is_unread=m.is_unread,
                 is_starred=m.is_starred,
                 provider_labels=m.provider_labels,

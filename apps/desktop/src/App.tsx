@@ -11,12 +11,19 @@ import { TasksDrawer, ActionItemUI } from "./components/layout/TasksDrawer";
 import { BrainConsoleView } from "./components/layout/BrainConsoleView";
 import { AuraIntroScreen } from "./components/layout/AuraIntroScreen";
 import { ExecutiveBriefing } from "./components/layout/ExecutiveBriefing";
+import { CompactDispatchWidget } from "./components/layout/CompactDispatchWidget";
+import {
+  getDesktopLaunchMode,
+  expandToFullDesktopWorkspace,
+  dismissDesktopDispatch,
+} from "./services/desktopService";
 import { EmailItem, AccountItem, AIClassificationMetadata, CategoryKey, SubcategoryKey } from "./types";
 import { classifyEmail, CATEGORY_DEFINITIONS } from "./services/classificationEngine";
 import { secureFetch } from "./services/apiClient";
 import { useMailboxStore } from "./stores/mailboxStore";
 import { useAccountStore } from "./stores/accountStore";
 import { useUIStore } from "./stores/uiStore";
+import { RealtimeToast } from "./components/ui/RealtimeToast";
 import { ErrorBoundary } from "./components/ui/ErrorBoundary";
 import { ArrowLeft } from "lucide-react";
 
@@ -112,6 +119,8 @@ export const App: React.FC = () => {
     setIsBrainConsoleOpen,
     syncNotice,
     setSyncNotice,
+    rightPanelWidth,
+    setRightPanelWidth,
     mailLoadErrors,
     setMailLoadErrors,
     composeState,
@@ -125,7 +134,16 @@ export const App: React.FC = () => {
     return !sessionStorage.getItem("zeny_intro_seen");
   });
   const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
+  const [isDispatchOnlyMode, setIsDispatchOnlyMode] = useState(false);
   const latestLoadId = useRef(0);
+
+  useEffect(() => {
+    void getDesktopLaunchMode().then((mode) => {
+      if (mode === "dispatch_only") {
+        setIsDispatchOnlyMode(true);
+      }
+    });
+  }, []);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", theme === "dark");
@@ -166,23 +184,27 @@ export const App: React.FC = () => {
         })
       );
 
-      let emailFetchPromise: Promise<{ ok: boolean; data?: RawEmailResponse[]; error?: any }>;
-      if (selectedAccountId === "all") {
-        const params = new URLSearchParams({
-          limit: String(EMAIL_PAGE_SIZE),
-          offset: String(emailOffset),
-        });
-        if (emailSearchQuery) params.set("q", emailSearchQuery);
-        emailFetchPromise = secureFetch<RawEmailResponse[]>(`/emails/unified?${params.toString()}`);
-      } else {
-        const params = new URLSearchParams({
-          account_id: selectedAccountId,
-          limit: String(EMAIL_PAGE_SIZE),
-          offset: String(emailOffset),
-        });
-        if (emailSearchQuery) params.set("q", emailSearchQuery);
-        emailFetchPromise = secureFetch<RawEmailResponse[]>(`/emails?${params.toString()}`);
+      // Ensure active account is explicitly selected
+      let currentAccountId = selectedAccountId;
+      if (!currentAccountId || !loadedAccounts.some((a) => a.id === currentAccountId)) {
+        if (loadedAccounts.length > 0) {
+          currentAccountId = loadedAccounts[0].id;
+          setSelectedAccountId(currentAccountId);
+        }
       }
+
+      const params = new URLSearchParams({
+        limit: String(EMAIL_PAGE_SIZE),
+        offset: String(emailOffset),
+      });
+      if (currentAccountId) {
+        params.set("account_id", currentAccountId);
+      }
+      if (emailSearchQuery) params.set("q", emailSearchQuery);
+
+      const emailFetchPromise = currentAccountId
+        ? secureFetch<RawEmailResponse[]>(`/emails?${params.toString()}`)
+        : secureFetch<RawEmailResponse[]>(`/emails/unified?${params.toString()}`);
 
       const [emailsRes, tasksRes] = await Promise.all([
         emailFetchPromise,
@@ -285,9 +307,17 @@ export const App: React.FC = () => {
     loadData();
   }, [loadData]);
 
+  // Periodic background sync: refresh inbox state seamlessly every 45s without full loader
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      void loadData(true);
+    }, 45000);
+    return () => window.clearInterval(interval);
+  }, [loadData]);
+
   // Scoped Emails based on selectedAccountId
   const scopedEmails = useMemo(() => {
-    if (selectedAccountId === "all") return emails;
+    if (!selectedAccountId) return emails;
     return emails.filter((e) => e.account_id === selectedAccountId);
   }, [emails, selectedAccountId]);
 
@@ -372,9 +402,8 @@ export const App: React.FC = () => {
     }
     try {
       const activeAccounts = accounts.filter((account) => account.status === "active");
-      const targets = selectedAccountId === "all"
-        ? activeAccounts
-        : activeAccounts.filter((account) => account.id === selectedAccountId);
+      const matched = activeAccounts.filter((account) => account.id === selectedAccountId);
+      const targets = matched.length > 0 ? matched : activeAccounts.slice(0, 1);
       if (targets.length === 0) {
         if (!silent) {
           setSyncNotice({ kind: "error", message: "No active Gmail account is selected for sync." });
@@ -461,7 +490,7 @@ export const App: React.FC = () => {
         await handleSelectEmail(target);
         return;
       }
-      const accId = selectedAccountId === "all" ? accounts[0]?.id || "" : selectedAccountId;
+      const accId = selectedAccountId || accounts[0]?.id || "";
       if (!accId) return;
 
       const result = await secureFetch<RawEmailDetailResponse>(
@@ -601,7 +630,7 @@ export const App: React.FC = () => {
       initialTo: "",
       initialSubject: "",
       initialBody: "",
-      accountId: selectedAccountId === "all" ? undefined : selectedAccountId,
+      accountId: selectedAccountId || accounts[0]?.id,
     });
   };
 
@@ -904,6 +933,23 @@ export const App: React.FC = () => {
     }
   };
 
+  if (isDispatchOnlyMode) {
+    return (
+      <CompactDispatchWidget
+        onOpenWorkspace={(emailId) => {
+          setIsDispatchOnlyMode(false);
+          void expandToFullDesktopWorkspace();
+          if (emailId) {
+            setFocusedEmailId(emailId);
+          }
+        }}
+        onDismiss={() => {
+          void dismissDesktopDispatch();
+        }}
+      />
+    );
+  }
+
   return (
     <div className="flex flex-col h-screen w-screen overflow-hidden bg-background text-foreground font-sans transition-colors duration-200">
       {/* Startup Intro Sequence (Runs once per session) */}
@@ -951,18 +997,8 @@ export const App: React.FC = () => {
             onToggleTheme={toggleTheme}
           />
 
-          {syncNotice && (
-            <div
-              className={`mx-3 mt-1 rounded-xl px-4 py-2 text-sm shadow-2xs ${
-                syncNotice.kind === "error"
-                  ? "border border-red-200 dark:border-red-900/80 bg-red-50 dark:bg-red-950/70 text-red-800 dark:text-red-300"
-                  : "border border-green-200 dark:border-green-900/80 bg-green-50 dark:bg-green-950/70 text-green-800 dark:text-green-300"
-              }`}
-              role={syncNotice.kind === "error" ? "alert" : "status"}
-            >
-              {syncNotice.message}
-            </div>
-          )}
+          {/* Real-time Floating Notification Beacon (Zero Layout Shift) */}
+          <RealtimeToast notice={syncNotice} onDismiss={() => setSyncNotice(null)} />
           {mailLoadErrors.length > 0 && (
             <div
               className="mx-3 mt-1 flex items-center justify-between gap-3 rounded-xl border border-amber-200 dark:border-amber-900/80 bg-amber-50 dark:bg-amber-950/70 px-4 py-2 text-sm text-amber-900 dark:text-amber-300 shadow-2xs"
@@ -1087,7 +1123,11 @@ export const App: React.FC = () => {
               onAcceptTask={(id) => void updateTaskStatus(id, "accepted")}
               onDismissTask={(id) => void updateTaskStatus(id, "dismissed")}
               onCompleteTask={(id) => void updateTaskStatus(id, "completed")}
+              width={rightPanelWidth}
+              onResize={setRightPanelWidth}
+              onSwitchToAssistant={() => setIsAssistantOpen(true)}
             />
+            {/* 💬 Zendaya Executive Assistant Drawer */}
             <AssistantDrawer
               isOpen={isAssistantOpen}
               onClose={() => setIsAssistantOpen(false)}
@@ -1096,6 +1136,10 @@ export const App: React.FC = () => {
               privacyMode={assistantPrivacyMode}
               onPrivacyModeChange={setAssistantPrivacyMode}
               onOpenSource={handleOpenAssistantSource}
+              width={rightPanelWidth}
+              onResize={setRightPanelWidth}
+              onSwitchToTasks={() => setIsTasksOpen(true)}
+              tasksCount={tasks.length}
             />
 
             {/* Outbound Email Compose & AI Reply Modal */}

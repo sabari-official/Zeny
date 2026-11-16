@@ -7,6 +7,7 @@ echo ========================================================
 echo.
 set "TEMP=D:\temp"
 set "TMP=D:\temp"
+set "PATH=%USERPROFILE%\.cargo\bin;%PATH%"
 cd /d "%~dp0"
 
 echo [1/4] Ensuring build environment and temp storage...

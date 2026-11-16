@@ -70,7 +70,7 @@ describe("AssistantDrawer source navigation", () => {
       />
     );
 
-    const cloudBtn = screen.getByRole("button", { name: /Cloud \(Gemini\)/i });
+    const cloudBtn = screen.getByRole("button", { name: /Zendaya Deep/i });
     fireEvent.click(cloudBtn);
     expect(onPrivacyModeChange).toHaveBeenCalledWith("cloud_allowed");
   });

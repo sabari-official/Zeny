@@ -6,6 +6,7 @@ Write-Host ""
 
 $env:TEMP = "D:\temp"
 $env:TMP = "D:\temp"
+$env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
 Set-Location "D:\Gmail_AI_Agent_Production_Docs"
 
 Write-Host "[1/4] Ensuring build environment and temp storage..." -ForegroundColor Yellow

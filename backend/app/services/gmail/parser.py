@@ -17,18 +17,21 @@ MAX_FILENAME_LEN = 255
 # Allowed HTML tags for rendering email bodies safely
 ALLOWED_TAGS = [
     "a", "abbr", "b", "blockquote", "br", "code", "div", "em", "h1", "h2", "h3",
-    "h4", "h5", "h6", "hr", "i", "li", "ol", "p", "pre", "small", "span", "strong",
-    "sub", "sup", "table", "tbody", "td", "th", "thead", "tr", "u", "ul",
+    "h4", "h5", "h6", "hr", "i", "img", "li", "ol", "p", "pre", "small", "span", "strong",
+    "style", "sub", "sup", "table", "tbody", "td", "th", "thead", "tr", "u", "ul",
 ]
 
 # Allowed attributes per tag
 ALLOWED_ATTRIBUTES = {
     "a": ["href", "title", "target", "rel"],
-    "td": ["colspan", "rowspan", "align"],
-    "th": ["colspan", "rowspan", "align"],
-    "div": ["class"],
-    "span": ["class"],
-    "p": ["class"],
+    "img": ["src", "alt", "title", "width", "height", "style"],
+    "td": ["colspan", "rowspan", "align", "style", "valign", "width"],
+    "th": ["colspan", "rowspan", "align", "style", "valign", "width"],
+    "table": ["width", "border", "cellpadding", "cellspacing", "style", "align"],
+    "div": ["class", "style", "align"],
+    "span": ["class", "style"],
+    "p": ["class", "style", "align"],
+    "style": ["type"],
 }
 
 
@@ -163,9 +166,10 @@ def parse_gmail_payload(payload: dict[str, Any]) -> dict[str, Any]:
 
     _walk_parts(payload, depth=0)
 
-    # If only HTML exists, create a plain text fallback
+    # If only HTML exists, create a plain text fallback with scripts and styles stripped
     if not body_text and body_html:
-        body_text = bleach.clean(body_html, tags=[], strip=True)
+        cleaned_for_text = re.sub(r"<(style|script)[\s\S]*?</\1>", "", body_html, flags=re.IGNORECASE)
+        body_text = bleach.clean(cleaned_for_text, tags=[], strip=True)
 
     return {
         "body_text": body_text[:MAX_BODY_CHARS].strip(),

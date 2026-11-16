@@ -75,7 +75,7 @@ class GeminiCloudAdapter:
                         last_err = err
                         err_msg = str(err).lower()
                         # If model is not found or temporary service unavailable, try next candidate
-                        if "404" in err_msg or "not_found" in err_msg or "503" in err_msg:
+                        if "404" in err_msg or "not_found" in err_msg or "503" in err_msg or "429" in err_msg or "resource_exhausted" in err_msg or "quota" in err_msg:
                             logger.info("gemini_model_fallback_next", attempted=cand, error=str(err)[:100])
                             continue
                         # If quota/rate-limit (429 / resource_exhausted) or client error, raise immediately

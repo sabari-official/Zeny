@@ -222,6 +222,8 @@ async def fetch_and_ingest_messages(
     max_results: int = 100,
     page_token: str | None = None,
     job_id: uuid.UUID | None = None,
+    page_token_out: list[str | None] | None = None,
+    ignore_checkpoint: bool = False,
 ) -> int:
     """Fetches real messages from Gmail API for the authorized account and stores them in DB."""
     # 1. Fetch account and credentials
@@ -253,7 +255,11 @@ async def fetch_and_ingest_messages(
     chk_stmt = select(SyncCheckpoint).where(SyncCheckpoint.gmail_account_id == account_id)
     chk_res = await db.execute(chk_stmt)
     existing_checkpoint = chk_res.scalar_one_or_none()
-    start_history_id = existing_checkpoint.history_id if existing_checkpoint else None
+    start_history_id = (
+        existing_checkpoint.history_id
+        if (existing_checkpoint and not ignore_checkpoint)
+        else None
+    )
 
     creds = Credentials(
         token=access_token,
@@ -333,16 +339,20 @@ async def fetch_and_ingest_messages(
             except Exception as hist_err:
                 status_code = getattr(getattr(hist_err, "resp", None), "status", None)
                 err_msg = str(hist_err).lower()
-                is_stale_history = (
-                    status_code == 404
+                is_stale_or_quota_history = (
+                    status_code in {400, 403, 404, 410}
                     or "history id not found" in err_msg
                     or "historyid not found" in err_msg
                     or "notfound" in type(hist_err).__name__.lower()
+                    or "ratelimitexceeded" in err_msg
+                    or "quota exceeded" in err_msg
+                    or "query cost" in err_msg
                 )
-                if is_stale_history:
+                if is_stale_or_quota_history:
                     logger.warning(
-                        "gmail_stale_history_id_fallback_to_full_sync",
+                        "gmail_history_fallback_to_messages_list",
                         start_history_id=start_history_id,
+                        reason=str(hist_err),
                     )
                     raw_msg_refs = []
                     used_incremental_history = False
@@ -398,7 +408,7 @@ async def fetch_and_ingest_messages(
                         return None
                 return None
 
-            workers = min(5, max(1, len(raw_msg_refs)))
+            workers = min(10, max(1, len(raw_msg_refs)))
             with ThreadPoolExecutor(max_workers=workers) as executor:
                 fetched_results = list(executor.map(_fetch_single, [r["id"] for r in raw_msg_refs if r.get("id")]))
                 full_msgs = [m for m in fetched_results if m is not None]
@@ -492,20 +502,6 @@ async def fetch_and_ingest_messages(
         )
         ingested_count += 1
 
-        # Automatically pre-cache unread/priority documents (PDFs & images) for offline access
-        if parsed_payload.get("attachments") and ingested_email:
-            try:
-                from backend.app.services.gmail.attachment_cache import precache_attachments_for_email
-
-                await precache_attachments_for_email(
-                    account_id=account.id,
-                    email=ingested_email,
-                    db=db,
-                    creds=creds,
-                )
-            except Exception:
-                pass
-
     # Update checkpoint
     now_utc = datetime.now(UTC)
     chk_stmt = select(SyncCheckpoint).where(SyncCheckpoint.gmail_account_id == account.id)
@@ -555,6 +551,10 @@ async def fetch_and_ingest_messages(
     except Exception:
         pass
 
+    if page_token_out is not None:
+        page_token_out.clear()
+        page_token_out.append(next_page_token)
+
     logger.info(
         "sync_completed",
         account_id=str(account.id),
@@ -567,32 +567,54 @@ async def fetch_and_ingest_messages(
 async def full_historical_sync(
     db: AsyncSession,
     account_id: uuid.UUID,
-    max_pages: int = 10,
+    max_pages: int = 20,
     page_size: int = 100,
     job_id: uuid.UUID | None = None,
 ) -> int:
-    """Performs multi-page historical batch ingestion with next_page_token tracking."""
-    total_ingested = 0
-    current_page_token: str | None = None
+    """Performs multi-page historical batch ingestion with persistent next_page_token tracking."""
+    from backend.app.models.account import SyncCheckpoint
 
-    for _ in range(max_pages):
+    checkpoint_stmt = select(SyncCheckpoint).where(SyncCheckpoint.gmail_account_id == account_id)
+    checkpoint_res = await db.execute(checkpoint_stmt)
+    checkpoint = checkpoint_res.scalar_one_or_none()
+
+    if checkpoint and checkpoint.oldest_page_token == "COMPLETED":
+        logger.info("historical_sync_already_completed", account_id=str(account_id))
+        return 0
+
+    current_page_token: str | None = checkpoint.oldest_page_token if checkpoint else None
+    total_ingested = 0
+    token_holder: list[str | None] = []
+
+    for page_idx in range(max_pages):
+        token_holder.clear()
         ingested = await fetch_and_ingest_messages(
             db=db,
             account_id=account_id,
             max_results=page_size,
             page_token=current_page_token,
             job_id=job_id,
+            page_token_out=token_holder,
+            ignore_checkpoint=True,
         )
         total_ingested += ingested
-        if ingested == 0:
+        current_page_token = token_holder[0] if token_holder else None
+
+        # Persist the latest page token so future syncs resume from this exact point
+        chk_stmt = select(SyncCheckpoint).where(SyncCheckpoint.gmail_account_id == account_id)
+        chk_res = await db.execute(chk_stmt)
+        active_checkpoint = chk_res.scalar_one_or_none()
+        if active_checkpoint:
+            active_checkpoint.oldest_page_token = current_page_token if current_page_token else "COMPLETED"
+            await db.commit()
+
+        if not current_page_token or ingested == 0:
             break
 
-        if job_id:
-            job = await db.get(ProcessingJob, job_id)
-            current_page_token = (job.scope_json or {}).get("next_page_token") if job else None
-            if not current_page_token:
-                break
-        else:
-            break
+        # Courteous pause between batches to prevent Google per-minute quota limits
+        await asyncio.sleep(0.5)
 
     return total_ingested
+
+
+fetch_and_ingest_historical_batch = full_historical_sync

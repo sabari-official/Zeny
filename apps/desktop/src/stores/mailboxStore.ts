@@ -30,7 +30,7 @@ interface MailboxState {
 export const useMailboxStore = create<MailboxState>((set) => ({
   emails: [],
   selectedEmail: null,
-  currentView: "stream:all",
+  currentView: "stream:unread",
   activeQuickFilter: "all",
   sortBy: "newest",
   searchQuery: "",
