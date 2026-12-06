@@ -49,12 +49,6 @@ A local-first Windows desktop Gmail client with an integrated AI assistant, buil
 From the repository root:
 
 ```powershell
-.\start_dev.cmd
-```
-
-Or directly via npm:
-
-```powershell
 npm --prefix apps/desktop run tauri:dev
 ```
 
