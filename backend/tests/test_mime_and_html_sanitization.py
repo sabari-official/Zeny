@@ -27,6 +27,33 @@ def test_sanitize_html_removes_scripts_and_hostile_tags() -> None:
     assert "Legitimate notice" in clean
 
 
+def test_sanitize_html_blocks_remote_images_by_default() -> None:
+    clean = sanitize_email_html('<img src="https://tracker.example/pixel" alt="receipt">')
+
+    assert "tracker.example" not in clean
+    assert 'alt="receipt"' in clean
+
+
+def test_sanitize_html_allows_remote_images_only_when_requested() -> None:
+    clean = sanitize_email_html(
+        '<img src="https://images.example/receipt.png" alt="receipt">',
+        allow_remote_images=True,
+    )
+
+    assert 'src="https://images.example/receipt.png"' in clean
+
+
+def test_sanitize_html_removes_unsafe_css_properties() -> None:
+    clean = sanitize_email_html(
+        '<p style="color: red; background-image: url(https://tracker.example/pixel)">Notice</p>'
+    )
+
+    assert "style=" not in clean
+    assert "color: red" not in clean
+    assert "background-image" not in clean
+    assert "tracker.example" not in clean
+
+
 def test_deterministic_content_hash() -> None:
     """Fingerprint generation must be reproducible across imports."""
     date_str = "2026-10-23T10:00:00Z"

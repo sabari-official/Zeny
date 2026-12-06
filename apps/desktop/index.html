@@ -8,6 +8,36 @@
   </head>
   <body class="bg-background text-foreground antialiased overflow-hidden">
     <div id="root"></div>
+    <div id="startup-splash" role="status" aria-live="polite">
+      <div class="startup-mark"><img src="/zeny-icon.png" alt="" /></div>
+      <div class="startup-name">ZENY</div>
+      <div class="startup-copy">Opening your inbox</div>
+      <div class="startup-track"><span></span></div>
+    </div>
+    <style>
+      #startup-splash {
+        position: fixed; inset: 0; z-index: 9999; display: grid; align-content: center;
+        justify-items: center; gap: 12px; background: #f8fafc; color: #181c24;
+        font: 600 14px/1.4 "Segoe UI", system-ui, sans-serif;
+      }
+      .startup-mark { width: 56px; height: 56px; padding: 8px; display: grid; place-items: center;
+        border: 1px solid #e2e8f0; border-radius: 16px; background: white; }
+      .startup-mark img { width: 100%; height: 100%; object-fit: contain; }
+      .startup-name { font-weight: 800; letter-spacing: .04em; }
+      .startup-copy { color: #64748b; font-size: 12px; font-weight: 400; }
+      .startup-track { width: 108px; height: 2px; overflow: hidden; margin-top: 6px; background: #e2e8f0; }
+      .startup-track span { display: block; width: 42%; height: 100%; background: #2563eb; animation: startup-progress 1.2s ease-in-out infinite alternate; }
+      @keyframes startup-progress { to { transform: translateX(140%); } }
+      @media (prefers-reduced-motion: reduce) { .startup-track span { animation: none; width: 100%; } }
+      html.dark #startup-splash { background: #0a0f1d; color: #f8fafc; }
+      html.dark .startup-mark { background: #0d1527; border-color: #232c3d; }
+      html.dark .startup-track { background: #232c3d; }
+      @media (prefers-color-scheme: dark) {
+        html:not(.light) #startup-splash { background: #0a0f1d; color: #f8fafc; }
+        html:not(.light) .startup-mark { background: #0d1527; border-color: #232c3d; }
+        html:not(.light) .startup-track { background: #232c3d; }
+      }
+    </style>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

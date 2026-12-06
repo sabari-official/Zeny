@@ -65,7 +65,7 @@ export const RealtimeToast: React.FC<RealtimeToastProps> = ({
     <div
       role="status"
       aria-live="polite"
-      className="fixed top-5 right-6 z-[100] max-w-sm w-full select-none animate-in slide-in-from-top-4 fade-in zoom-in-95 duration-300 ease-out pointer-events-auto"
+      className="fixed top-5 right-6 z-[100] max-w-sm w-full select-none animate-kinetic-fade pointer-events-auto"
     >
       <div
         className={`relative overflow-hidden rounded-2xl bg-card/95 backdrop-blur-xl border shadow-2xl p-3.5 flex items-start gap-3 transition-all ${

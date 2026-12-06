@@ -84,9 +84,7 @@ async def create_sqlite_export(
 
     dest_path = (backup_dir / fname).resolve(strict=False)
     if not dest_path.is_relative_to(backup_dir):
-        raise PolicyViolationError(
-            "Backup destination must remain inside the app backup directory."
-        )
+        raise PolicyViolationError("Backup destination must remain inside the app backup directory.")
 
     meta = await SQLiteExportService.export_database(
         session=db,
@@ -134,9 +132,7 @@ async def preview_restore_backup(
     except (OSError, RuntimeError) as exc:
         raise NotFoundError("Backup file not found.") from exc
     if not target_path.is_relative_to(backup_dir) or not target_path.is_file():
-        raise PolicyViolationError(
-            "Restore preview accepts files only from the app backup directory."
-        )
+        raise PolicyViolationError("Restore preview accepts files only from the app backup directory.")
     if target_path.stat().st_size > MAX_BACKUP_SIZE_BYTES:
         raise PolicyViolationError("Backup file exceeds the 1 GiB preflight limit.")
     result = RestorePreflightService.inspect_sqlite_backup(target_path)
@@ -156,13 +152,10 @@ async def prune_retention_data(
     if payload.category == "audit_logs":
         count = await DataRetentionService.prune_audit_logs(db, cutoff, settings.local_profile_id)
     elif payload.category == "assistant_conversations":
-        count = await DataRetentionService.prune_assistant_conversations(
-            db, cutoff, settings.local_profile_id
-        )
+        count = await DataRetentionService.prune_assistant_conversations(db, cutoff, settings.local_profile_id)
     else:
         raise PolicyViolationError(
-            f"Invalid category '{payload.category}'. "
-            "Must be 'audit_logs' or 'assistant_conversations'."
+            f"Invalid category '{payload.category}'. Must be 'audit_logs' or 'assistant_conversations'."
         )
 
     return RetentionPruneResponse(

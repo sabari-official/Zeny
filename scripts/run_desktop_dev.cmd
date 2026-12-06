@@ -4,6 +4,10 @@ set "REPO_ROOT=%~dp0.."
 if not exist "D:\temp" mkdir "D:\temp"
 set "TEMP=D:\temp"
 set "TMP=D:\temp"
+rem A failed Tauri window startup can leave Vite alive without its HTTP listener.
+rem Remove only this project's stale Vite lock before starting a new dev session.
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%REPO_ROOT%\scripts\clear_stale_vite.ps1"
+if errorlevel 1 exit /b 1
 for %%I in (node.exe) do set "NODE_EXE=%%~$PATH:I"
 if not defined NODE_EXE (
   echo Node.js is required to run the desktop frontend.

@@ -53,12 +53,8 @@ class GmailAccount(Base):
     provider: Mapped[str] = mapped_column(String(50), default="gmail")
     # active, disconnected, revoked
     status: Mapped[str] = mapped_column(String(50), default="active")
-    granted_scopes: Mapped[list[str]] = mapped_column(
-        JSON().with_variant(JSONB, "postgresql"), default=list
-    )
-    disconnected_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    granted_scopes: Mapped[list[str]] = mapped_column(JSON().with_variant(JSONB, "postgresql"), default=list)
+    disconnected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     # Relationships
     user: Mapped[AppUser] = relationship("AppUser", back_populates="accounts")
@@ -81,9 +77,7 @@ class OAuthCredential(Base):
     )
     encrypted_refresh_token: Mapped[str] = mapped_column(Text)
     encrypted_access_token: Mapped[str | None] = mapped_column(Text, nullable=True)
-    access_token_expires_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    access_token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     encryption_key_version: Mapped[str] = mapped_column(String(50), default="v1")
 
     # Relationships
@@ -100,12 +94,8 @@ class SyncCheckpoint(Base):
     )
     history_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
     oldest_page_token: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    last_successful_sync_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
-    last_attempt_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    last_successful_sync_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error_code: Mapped[str | None] = mapped_column(String(100), nullable=True)
 
     # Relationships

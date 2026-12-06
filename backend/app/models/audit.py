@@ -33,6 +33,4 @@ class AuditEvent(Base):
     target_id: Mapped[str] = mapped_column(String(100))
     result: Mapped[str] = mapped_column(String(50))  # success, failure, denied
     request_id: Mapped[str] = mapped_column(String(50))
-    safe_metadata: Mapped[dict[str, Any]] = mapped_column(
-        JSON().with_variant(JSONB, "postgresql"), default=dict
-    )
+    safe_metadata: Mapped[dict[str, Any]] = mapped_column(JSON().with_variant(JSONB, "postgresql"), default=dict)

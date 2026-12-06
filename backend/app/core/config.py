@@ -20,6 +20,7 @@ def resolve_oauth_client_config_path() -> Path | None:
     candidate_dirs = [
         Path.cwd(),
         repo_root,
+        Path.home() / "AppData" / "Roaming" / "com.santhosh.zeny",
         Path.home() / "AppData" / "Roaming" / "Zeny",
         Path.home() / "AppData" / "Roaming" / "com.zeny.desktop",
         Path("./data").resolve(),
@@ -72,6 +73,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=[
             ".env",
+            str(Path.home() / "AppData" / "Roaming" / "com.santhosh.zeny" / ".env"),
             str(Path.home() / "AppData" / "Roaming" / "Zeny" / ".env"),
             str(Path.home() / "AppData" / "Roaming" / "com.zeny.desktop" / ".env"),
             str(Path(__file__).resolve().parent.parent.parent.parent / ".env"),
@@ -85,8 +87,7 @@ class Settings(BaseSettings):
     app_log_level: str = "INFO"
     app_data_dir: Path = Field(
         default_factory=lambda: Path(
-            os.getenv("APP_DATA_DIR")
-            or (Path.home() / "AppData" / "Roaming" / "Zeny" if os.name == "nt" else "./data")
+            os.getenv("APP_DATA_DIR") or (Path.home() / "AppData" / "Roaming" / "Zeny" if os.name == "nt" else "./data")
         )
     )
 
@@ -121,9 +122,7 @@ class Settings(BaseSettings):
 
     # Gmail OAuth
     # Integrated Gmail Desktop OAuth Client Configuration Path
-    google_oauth_client_config_path: Path | None = Field(
-        default_factory=resolve_oauth_client_config_path
-    )
+    google_oauth_client_config_path: Path | None = Field(default_factory=resolve_oauth_client_config_path)
     token_encryption_key_reference: str | None = None
 
 

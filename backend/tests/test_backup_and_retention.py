@@ -64,9 +64,7 @@ async def test_restore_preview_rejects_paths_outside_backup_directory(
 
 
 @pytest.mark.asyncio
-async def test_sqlite_export_and_preflight_inspection(
-    db_session: AsyncSession, tmp_path: Path
-) -> None:
+async def test_sqlite_export_and_preflight_inspection(db_session: AsyncSession, tmp_path: Path) -> None:
     """FR-DATA-002, FR-DATA-003, FR-DATA-004: SQLite export and preflight inspection."""
     user = AppUser(email="backup_user@example.com", full_name="Backup User")
     db_session.add(user)
@@ -119,6 +117,12 @@ async def test_sqlite_export_and_preflight_inspection(
     assert report["record_counts"]["emails"] == 1
     assert report["record_counts"]["accounts"] == 1
 
+    export_file.with_suffix(".json").unlink()
+    manifest_free_report = RestorePreflightService.inspect_sqlite_backup(export_file)
+    assert manifest_free_report["structurally_valid"] is True
+    assert manifest_free_report["checksum_verified"] is False
+    assert manifest_free_report["verified"] is False
+
 
 @pytest.mark.asyncio
 async def test_restore_preflight_detects_tampered_checksum(
@@ -130,7 +134,7 @@ async def test_restore_preflight_detects_tampered_checksum(
 
     manifest = fake_file.with_suffix(".json")
     manifest.write_text(
-        json.dumps({"sha256_checksum": "00000000000000000000000000000000"}),
+        json.dumps({"sha256_checksum": "0" * 64}),
         encoding="utf-8",
     )
 
@@ -140,9 +144,7 @@ async def test_restore_preflight_detects_tampered_checksum(
 
 
 @pytest.mark.asyncio
-async def test_sqlite_export_never_overwrites_existing_file(
-    db_session: AsyncSession, tmp_path: Path
-) -> None:
+async def test_sqlite_export_never_overwrites_existing_file(db_session: AsyncSession, tmp_path: Path) -> None:
     existing = tmp_path / "important.sqlite"
     existing.write_bytes(b"preserve this file")
 

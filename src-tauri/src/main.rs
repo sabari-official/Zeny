@@ -18,8 +18,10 @@ use std::{
     time::Duration,
 };
 use tauri::{
-    LogicalSize, Manager, PhysicalPosition, PhysicalSize, Position, RunEvent, Size, State,
-    WebviewWindow,
+    menu::{Menu, MenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, Position, RunEvent, Size, State,
+    WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_shell::{
     process::{CommandChild, CommandEvent},
@@ -38,6 +40,7 @@ const API_PREFIXES: &[&str] = &[
     "/api/v1/emails",
     "/api/v1/health",
     "/api/v1/models",
+    "/api/v1/ready",
     "/api/v1/system",
     "/api/v1/tasks",
     "/api/v1/threads",
@@ -55,6 +58,7 @@ struct AppState {
     connection: RwLock<Option<SidecarConnection>>,
     sidecar: Mutex<Option<CommandChild>>,
     is_shutting_down: Arc<AtomicBool>,
+    notification_payload: Mutex<Option<Value>>,
 }
 
 #[derive(Serialize)]
@@ -127,6 +131,16 @@ async fn spawn_and_verify_sidecar(
         .map_err(|err| io_error(format!("Could not locate application data: {err}")))?;
     std::fs::create_dir_all(&app_data)?;
 
+    // Desktop installations are single-user and must remain usable without a
+    // hosted database or an open internet connection. Keep mailbox records in
+    // the Windows application data folder, even if a copied development .env
+    // file contains a remote DATABASE_URL.
+    let database_file = app_data.join("zeny_mailbox.db");
+    let database_url = format!(
+        "sqlite+aiosqlite:///{}",
+        database_file.to_string_lossy().replace('\\', "/")
+    );
+
     // Preserve existing profile and credentials when transitioning to Zeny branding
     if let Some(parent) = app_data.parent() {
         let legacy_dir = parent.join("com.santhosh.gmailaiagent");
@@ -167,7 +181,9 @@ async fn spawn_and_verify_sidecar(
         .args(["--tauri-sidecar"])
         .env("APP_ENV", "production")
         .env("LOCAL_API_HOST", "127.0.0.1")
-        .env("LOCAL_API_PORT", port_text.clone());
+        .env("LOCAL_API_PORT", port_text.clone())
+        .env("APP_DATA_DIR", app_data.to_string_lossy().to_string())
+        .env("DATABASE_URL", database_url);
 
     #[cfg(debug_assertions)]
     {
@@ -399,6 +415,21 @@ fn serialize_request_body(body: &Value) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+async fn wait_for_sidecar_connection(state: &AppState) -> Option<SidecarConnection> {
+    let mut conn_opt = state.connection.read().ok().and_then(|c| c.clone());
+    if conn_opt.is_none() {
+        // Match the 30s sidecar startup verification window so cold-boot requests do not fail prematurely.
+        for _ in 0..70 {
+            tokio_sleep(Duration::from_millis(500)).await;
+            conn_opt = state.connection.read().ok().and_then(|c| c.clone());
+            if conn_opt.is_some() {
+                break;
+            }
+        }
+    }
+    conn_opt
+}
+
 #[tauri::command]
 async fn download_attachment(
     state: State<'_, AppState>,
@@ -408,21 +439,7 @@ async fn download_attachment(
         return Err("This API operation is not available from the desktop UI.".to_owned());
     }
 
-    let conn = {
-        let mut conn_opt = state.connection.read().ok().and_then(|c| c.clone());
-        if conn_opt.is_none() {
-            for _ in 0..20 {
-                tokio_sleep(Duration::from_millis(500)).await;
-                conn_opt = state.connection.read().ok().and_then(|c| c.clone());
-                if conn_opt.is_some() {
-                    break;
-                }
-            }
-        }
-        conn_opt
-    };
-
-    let Some(conn) = conn else {
+    let Some(conn) = wait_for_sidecar_connection(&state).await else {
         return Err("The local backend is currently initializing. Please try again in a moment.".to_owned());
     };
 
@@ -452,6 +469,13 @@ async fn download_attachment(
     Ok(bytes.to_vec())
 }
 
+fn allowed_api_method(method: &Method) -> bool {
+    matches!(
+        *method,
+        Method::GET | Method::POST | Method::PUT | Method::PATCH | Method::DELETE
+    )
+}
+
 #[tauri::command]
 async fn api_request(
     state: State<'_, AppState>,
@@ -465,39 +489,37 @@ async fn api_request(
 
     let method =
         Method::from_bytes(method.as_bytes()).map_err(|_| "Unsupported API method.".to_owned())?;
-    if !matches!(
-        method,
-        Method::GET | Method::POST | Method::PATCH | Method::DELETE
-    ) {
+    if !allowed_api_method(&method) {
         return Err("Unsupported API method.".to_owned());
     }
 
-    let conn = {
-        let mut conn_opt = state.connection.read().ok().and_then(|c| c.clone());
-        if conn_opt.is_none() {
-            if endpoint == "/api/v1/health" {
-                return Ok(ApiResponse {
-                    status: 503,
-                    body: serde_json::json!({
-                        "status": "starting",
-                        "healthy": false,
-                        "message": "Initializing local services..."
-                    }),
-                });
-            }
-            for _ in 0..20 {
-                tokio_sleep(Duration::from_millis(500)).await;
-                conn_opt = state.connection.read().ok().and_then(|c| c.clone());
-                if conn_opt.is_some() {
-                    break;
-                }
-            }
+    let conn_opt = state.connection.read().ok().and_then(|c| c.clone());
+    if conn_opt.is_none() {
+        let probe_path = endpoint.split('?').next().unwrap_or(&endpoint);
+        if probe_path == "/api/v1/health" || probe_path == "/api/v1/ready" {
+            return Ok(ApiResponse {
+                status: 503,
+                body: serde_json::json!({
+                    "ready": false,
+                    "status": "starting",
+                    "healthy": false,
+                    "message": "Initializing local services..."
+                }),
+            });
         }
-        conn_opt
-    };
+    }
 
-    let Some(conn) = conn else {
-        return Err("The local backend is currently initializing. Please try again in a moment.".to_owned());
+    let conn = match conn_opt {
+        Some(conn) => conn,
+        None => match wait_for_sidecar_connection(&state).await {
+            Some(conn) => conn,
+            None => {
+                return Err(
+                    "The local backend is currently initializing. Please try again in a moment."
+                        .to_owned(),
+                );
+            }
+        },
     };
 
     let (base_url, session_secret) = (conn.base_url, conn.session_secret);
@@ -547,16 +569,29 @@ async fn api_request(
 #[cfg(test)]
 mod tests {
     use super::{
-        allowed_endpoint, load_or_create_profile_id, serialize_request_body, startup_proof,
-        MAX_REQUEST_BYTES,
+        allowed_api_method, allowed_endpoint, load_or_create_profile_id, serialize_request_body,
+        startup_proof, MAX_REQUEST_BYTES,
     };
+    use reqwest::Method;
     use serde_json::json;
     use std::fs;
     use uuid::Uuid;
 
     #[test]
+    fn api_method_allowlist_supports_rest_verbs_only() {
+        assert!(allowed_api_method(&Method::GET));
+        assert!(allowed_api_method(&Method::POST));
+        assert!(allowed_api_method(&Method::PUT));
+        assert!(allowed_api_method(&Method::PATCH));
+        assert!(allowed_api_method(&Method::DELETE));
+        assert!(!allowed_api_method(&Method::TRACE));
+        assert!(!allowed_api_method(&Method::CONNECT));
+    }
+
+    #[test]
     fn endpoint_allowlist_rejects_ambiguous_paths() {
         assert!(allowed_endpoint("/api/v1/health"));
+        assert!(allowed_endpoint("/api/v1/ready"));
         assert!(allowed_endpoint(
             "/api/v1/emails?account_id=abc-123&limit=50"
         ));
@@ -638,6 +673,9 @@ fn valid_query(query: &str) -> bool {
 #[tauri::command]
 fn get_launch_mode() -> String {
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|arg| arg == "--background") {
+        return "background".to_string();
+    }
     if args.iter().any(|a| a == "--dispatch-only" || a == "--startup" || a == "-d") {
         "dispatch_only".to_string()
     } else {
@@ -677,11 +715,7 @@ async fn switch_to_dispatch_mode(window: WebviewWindow) -> Result<(), String> {
 async fn expand_to_full_workspace(window: WebviewWindow) -> Result<(), String> {
     let _ = window.set_always_on_top(false);
     let _ = window.set_resizable(true);
-    let _ = window.set_size(Size::Logical(LogicalSize {
-        width: 1280.0,
-        height: 800.0,
-    }));
-    let _ = window.center();
+    let _ = window.maximize();
     let _ = window.set_focus();
     Ok(())
 }
@@ -692,6 +726,167 @@ async fn dismiss_dispatch(window: WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 
+fn compute_notification_card_height(payload: &Value) -> f64 {
+    let item_count = payload
+        .get("items")
+        .and_then(|v| v.as_array())
+        .map(|items| items.len())
+        .unwrap_or(1);
+    let is_compact = payload
+        .get("design")
+        .and_then(|d| d.get("style"))
+        .and_then(|s| s.as_str())
+        == Some("compact");
+    let row_height = if is_compact { 58.0 } else { 88.0 };
+    let desired = 190.0 + (item_count.min(4) as f64) * row_height;
+    desired.clamp(280.0, 560.0)
+}
+
+#[tauri::command]
+fn get_pending_notification_payload(state: State<'_, AppState>) -> Option<Value> {
+    state
+        .notification_payload
+        .lock()
+        .ok()
+        .and_then(|guard| guard.clone())
+}
+
+#[tauri::command]
+async fn show_email_notification_card(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    payload: Value,
+) -> Result<(), String> {
+    if let Ok(mut guard) = state.notification_payload.lock() {
+        *guard = Some(payload.clone());
+    }
+
+    let window = match app.get_webview_window("notification") {
+        Some(existing) => existing,
+        None => WebviewWindowBuilder::new(
+            &app,
+            "notification",
+            WebviewUrl::App("index.html?view=notification".into()),
+        )
+        .title("Zeny Notification")
+        .decorations(false)
+        .shadow(true)
+        .resizable(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .focused(false)
+        .visible(false)
+        .inner_size(420.0, 420.0)
+        .build()
+        .map_err(|err| format!("Could not create notification window: {err}"))?,
+    };
+
+    let logical_w = 420.0;
+    let logical_h = compute_notification_card_height(&payload);
+    let monitor = app
+        .get_webview_window("main")
+        .and_then(|main_win| main_win.current_monitor().ok().flatten())
+        .or_else(|| window.primary_monitor().ok().flatten());
+
+    if let Some(monitor) = monitor {
+        let scale = monitor.scale_factor();
+        let area = monitor.work_area();
+        let phys_w = (logical_w * scale) as i32;
+        let phys_h = (logical_h * scale) as i32;
+        let margin = (18.0 * scale) as i32;
+        let pos_x = area.position.x + (area.size.width as i32) - phys_w - margin;
+        let pos_y = area.position.y + (area.size.height as i32) - phys_h - margin;
+        let _ = window.set_size(Size::Physical(PhysicalSize {
+            width: phys_w.max(320) as u32,
+            height: phys_h.max(240) as u32,
+        }));
+        let _ = window.set_position(Position::Physical(PhysicalPosition {
+            x: pos_x.max(area.position.x),
+            y: pos_y.max(area.position.y),
+        }));
+    } else {
+        let _ = window.set_size(Size::Logical(LogicalSize {
+            width: logical_w,
+            height: logical_h,
+        }));
+    }
+
+    let _ = app.emit_to("notification", "zeny-notification-payload", payload);
+    let _ = window.show();
+    Ok(())
+}
+
+#[tauri::command]
+async fn hide_email_notification_card(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("notification") {
+        let _ = win.hide();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn refresh_email_notification_card_if_open(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    payload: Value,
+) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window("notification") {
+        if window.is_visible().unwrap_or(false) {
+            if let Ok(mut guard) = state.notification_payload.lock() {
+                *guard = Some(payload.clone());
+            }
+            let logical_w = 420.0;
+            let logical_h = compute_notification_card_height(&payload);
+            if let Some(monitor) = window.current_monitor().ok().flatten() {
+                let scale = monitor.scale_factor();
+                let area = monitor.work_area();
+                let phys_w = (logical_w * scale) as i32;
+                let phys_h = (logical_h * scale) as i32;
+                let margin = (18.0 * scale) as i32;
+                let pos_x = area.position.x + (area.size.width as i32) - phys_w - margin;
+                let pos_y = area.position.y + (area.size.height as i32) - phys_h - margin;
+                let _ = window.set_size(Size::Physical(PhysicalSize {
+                    width: phys_w.max(320) as u32,
+                    height: phys_h.max(240) as u32,
+                }));
+                let _ = window.set_position(Position::Physical(PhysicalPosition {
+                    x: pos_x.max(area.position.x),
+                    y: pos_y.max(area.position.y),
+                }));
+            }
+            let _ = app.emit_to("notification", "zeny-notification-payload", payload);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn open_email_from_notification(
+    app: tauri::AppHandle,
+    email_id: Option<String>,
+    account_id: Option<String>,
+) -> Result<(), String> {
+    if let Some(notif_win) = app.get_webview_window("notification") {
+        let _ = notif_win.hide();
+    }
+    if let Some(main_win) = app.get_webview_window("main") {
+        let _ = main_win.show();
+        let _ = main_win.unminimize();
+        let _ = main_win.set_focus();
+    }
+    if email_id.is_some() {
+        let _ = app.emit_to(
+            "main",
+            "zeny-open-email",
+            serde_json::json!({
+                "email_id": email_id,
+                "account_id": account_id,
+            }),
+        );
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn get_startup_dispatch_status() -> bool {
     let output = std::process::Command::new("reg")
@@ -699,7 +894,7 @@ fn get_startup_dispatch_status() -> bool {
             "query",
             "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
             "/v",
-            "ZenyDailyBriefing",
+            "ZenyEmailNotifications",
         ])
         .output();
     if let Ok(out) = output {
@@ -707,18 +902,20 @@ fn get_startup_dispatch_status() -> bool {
             return true;
         }
     }
-    let legacy_output = std::process::Command::new("reg")
-        .args(&[
-            "query",
-            "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
-            "/v",
-            "ZenyMorningDispatch",
-        ])
-        .output();
-    match legacy_output {
-        Ok(out) => out.status.success(),
-        Err(_) => false,
+    for legacy_name in ["ZenyDailyBriefing", "ZenyMorningDispatch"] {
+        let legacy_output = std::process::Command::new("reg")
+            .args([
+                "query",
+                "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+                "/v",
+                legacy_name,
+            ])
+            .output();
+        if legacy_output.is_ok_and(|result| result.status.success()) {
+            return true;
+        }
     }
+    false
 }
 
 #[tauri::command]
@@ -726,13 +923,19 @@ fn set_startup_dispatch(enable: bool) -> Result<bool, String> {
     if enable {
         let current_exe = std::env::current_exe().map_err(|e| e.to_string())?;
         let exe_path = current_exe.to_string_lossy().to_string();
-        let reg_value = format!("\"{}\" --dispatch-only", exe_path);
+        if cfg!(debug_assertions) || exe_path.to_ascii_lowercase().contains("\\target\\debug\\") {
+            return Err(
+                "Start with Windows is only available in installed release builds (debug builds open a terminal window at sign-in)."
+                    .to_string(),
+            );
+        }
+        let reg_value = format!("\"{}\" --background", exe_path);
         let output = std::process::Command::new("reg")
             .args(&[
                 "add",
                 "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
                 "/v",
-                "ZenyDailyBriefing",
+                "ZenyEmailNotifications",
                 "/t",
                 "REG_SZ",
                 "/d",
@@ -742,45 +945,98 @@ fn set_startup_dispatch(enable: bool) -> Result<bool, String> {
             .output()
             .map_err(|e| e.to_string())?;
         if !output.status.success() {
-            return Err("Failed to register startup dispatch in Windows registry.".to_string());
+            return Err("Windows could not enable email notifications at sign-in.".to_string());
         }
-        // Clean up legacy key if present
-        let _ = std::process::Command::new("reg")
-            .args(&[
-                "delete",
-                "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
-                "/v",
-                "ZenyMorningDispatch",
-                "/f",
-            ])
-            .output();
+        for legacy_name in ["ZenyDailyBriefing", "ZenyMorningDispatch"] {
+            let _ = std::process::Command::new("reg")
+                .args(["delete", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run", "/v", legacy_name, "/f"])
+                .output();
+        }
         Ok(true)
     } else {
-        let _ = std::process::Command::new("reg")
-            .args(&[
-                "delete",
-                "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
-                "/v",
-                "ZenyDailyBriefing",
-                "/f",
-            ])
-            .output();
-        let _ = std::process::Command::new("reg")
-            .args(&[
-                "delete",
-                "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
-                "/v",
-                "ZenyMorningDispatch",
-                "/f",
-            ])
-            .output();
+        for key_name in ["ZenyEmailNotifications", "ZenyDailyBriefing", "ZenyMorningDispatch"] {
+            let _ = std::process::Command::new("reg")
+                .args(["delete", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run", "/v", key_name, "/f"])
+                .output();
+        }
         Ok(false)
     }
+}
+
+fn migrate_legacy_startup_registration() {
+    if !get_startup_dispatch_status() {
+        return;
+    }
+    let current = std::process::Command::new("reg")
+        .args([
+            "query",
+            "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+            "/v",
+            "ZenyEmailNotifications",
+        ])
+        .output();
+    if let Ok(result) = &current {
+        if result.status.success() {
+            let stdout = String::from_utf8_lossy(&result.stdout);
+            if stdout.to_ascii_lowercase().contains("\\target\\debug\\") {
+                let _ = set_startup_dispatch(false);
+                return;
+            }
+            if stdout.contains("--background") {
+                return;
+            }
+        }
+    }
+    let _ = set_startup_dispatch(true);
+}
+
+fn install_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    let open_item = MenuItem::with_id(app, "open", "Open Zeny", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "quit", "Exit Zeny", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&open_item, &quit_item])?;
+    let icon = app
+        .default_window_icon()
+        .cloned()
+        .ok_or("The application tray icon is missing.")?;
+
+    TrayIconBuilder::new()
+        .icon(icon)
+        .tooltip("Zeny email notifications are running")
+        .menu(&menu)
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                let app = tray.app_handle();
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.show();
+                    let _ = window.unminimize();
+                    let _ = window.set_focus();
+                }
+            }
+        })
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "open" => {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.show();
+                    let _ = window.unminimize();
+                    let _ = window.set_focus();
+                }
+            }
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .build(app)?;
+    Ok(())
 }
 
 fn main() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![
             api_request,
             download_attachment,
@@ -790,10 +1046,22 @@ fn main() {
             dismiss_dispatch,
             get_startup_dispatch_status,
             set_startup_dispatch,
+            show_email_notification_card,
+            hide_email_notification_card,
+            refresh_email_notification_card_if_open,
+            open_email_from_notification,
+            get_pending_notification_payload,
         ])
         .setup(|app| {
+            install_tray(app)?;
+            migrate_legacy_startup_registration();
+            let is_background_start = std::env::args().any(|arg| arg == "--background");
             let is_startup_dispatch = std::env::args().any(|a| a == "--dispatch-only" || a == "--startup" || a == "-d");
-            if is_startup_dispatch {
+            if is_background_start {
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.hide();
+                }
+            } else if is_startup_dispatch {
                 if let Some(win) = app.get_webview_window("main") {
                     let _ = win.set_always_on_top(true);
                     let _ = win.set_resizable(false);
@@ -813,6 +1081,10 @@ fn main() {
                         let _ = win.set_position(Position::Physical(PhysicalPosition { x: pos_x, y: pos_y }));
                     }
                 }
+            } else {
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.maximize();
+                }
             }
             let client = Client::builder()
                 .connect_timeout(Duration::from_secs(2))
@@ -827,6 +1099,7 @@ fn main() {
                 connection: RwLock::new(None),
                 sidecar: Mutex::new(None),
                 is_shutting_down: Arc::clone(&is_shutting_down),
+                notification_payload: Mutex::new(None),
             };
             app.manage(state);
 
@@ -836,6 +1109,12 @@ fn main() {
             });
 
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
         });
 
     builder

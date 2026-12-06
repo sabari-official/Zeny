@@ -26,6 +26,7 @@
         "minHeight": 480,
         "resizable": true,
         "fullscreen": false,
+        "maximized": true,
         "decorations": false,
         "shadow": true
       }

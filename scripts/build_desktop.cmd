@@ -9,11 +9,25 @@ if not defined NODE_EXE (
   echo Node.js is required to build the desktop frontend.
   exit /b 1
 )
-for %%I in ("%NODE_EXE%") do set "NODE_DIR=%%~dpI"
-set "NPM_CLI=%NODE_DIR%node_modules\npm\bin\npm-cli.js"
-if not exist "%NPM_CLI%" (
-  echo Could not locate npm-cli.js beside Node.js.
+set "DESKTOP_BIN=%REPO_ROOT%\apps\desktop\node_modules\.bin"
+pushd "%REPO_ROOT%\apps\desktop"
+if not exist "%DESKTOP_BIN%\tsc.cmd" (
+  echo TypeScript is missing from the desktop app dependencies.
+  popd
   exit /b 1
 )
-"%NODE_EXE%" "%NPM_CLI%" --prefix "%REPO_ROOT%\apps\desktop" run build
-exit /b %ERRORLEVEL%
+if not exist "%DESKTOP_BIN%\vite.cmd" (
+  echo Vite is missing from the desktop app dependencies.
+  popd
+  exit /b 1
+)
+call "%DESKTOP_BIN%\tsc.cmd" -b
+if errorlevel 1 (
+  set "BUILD_EXIT=%ERRORLEVEL%"
+  popd
+  exit /b %BUILD_EXIT%
+)
+call "%DESKTOP_BIN%\vite.cmd" build
+set "BUILD_EXIT=%ERRORLEVEL%"
+popd
+exit /b %BUILD_EXIT%

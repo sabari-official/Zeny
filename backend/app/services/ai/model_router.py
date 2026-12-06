@@ -35,17 +35,17 @@ class ModelRouter:
 
         # 1. Enforce local_only privacy policy
         if settings.ai_privacy_mode == "local_only" and is_cloud_model:
-            raise PolicyViolationError(
-                f"Cloud model '{requested_model}' is blocked by local-only privacy mode."
-            )
+            raise PolicyViolationError(f"Cloud model '{requested_model}' is blocked by local-only privacy mode.")
 
         start_time = time.perf_counter()
         validation_status = "valid"
+        prompt_tokens: int | None = None
+        completion_tokens: int | None = None
 
         try:
             # 2. Inference Execution
             if not is_cloud_model:
-                reply = await OllamaService.generate_chat(
+                reply, prompt_tokens, completion_tokens = await OllamaService.generate_chat_with_usage(
                     messages=messages,
                     model=requested_model,
                     base_url=settings.ollama_base_url,
@@ -70,7 +70,16 @@ class ModelRouter:
                         privacy_mode=settings.ai_privacy_mode,
                         latency_ms=latency_ms,
                         validation_status=validation_status,
-                        safe_metadata={"message_count": len(messages)},
+                        safe_metadata={
+                            "message_count": len(messages),
+                            "prompt_tokens": prompt_tokens,
+                            "completion_tokens": completion_tokens,
+                            "total_tokens": (
+                                prompt_tokens + completion_tokens
+                                if prompt_tokens is not None and completion_tokens is not None
+                                else None
+                            ),
+                        },
                     )
                     session.add(run_record)
                     await session.commit()

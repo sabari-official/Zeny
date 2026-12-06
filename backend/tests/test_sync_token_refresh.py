@@ -232,9 +232,8 @@ async def test_sync_updates_checkpoint_and_paginated_job_scope(
     assert job.scope_json.get("next_page_token") == "page_tok_2"
 
     from sqlalchemy import select
-    chk_res = await db_session.execute(
-        select(SyncCheckpoint).where(SyncCheckpoint.gmail_account_id == account.id)
-    )
+
+    chk_res = await db_session.execute(select(SyncCheckpoint).where(SyncCheckpoint.gmail_account_id == account.id))
     checkpoint = chk_res.scalar_one_or_none()
     assert checkpoint is not None
     assert checkpoint.history_id == "998877"

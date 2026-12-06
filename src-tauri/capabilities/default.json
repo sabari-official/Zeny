@@ -12,6 +12,8 @@
     "core:window:allow-start-dragging",
     "core:window:allow-is-maximized",
     "core:window:allow-set-focus",
+    "core:webview:allow-set-webview-zoom",
+    "notification:default",
     {
       "identifier": "shell:allow-execute",
       "allow": [

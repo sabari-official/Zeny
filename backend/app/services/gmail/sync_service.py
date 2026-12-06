@@ -40,10 +40,10 @@ from backend.app.services.sync.ingestion import ingest_email_record
 
 logger = get_logger("services.gmail_sync")
 
+GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send"
 GMAIL_SCOPES = [
     "https://www.googleapis.com/auth/gmail.readonly",
     "https://www.googleapis.com/auth/gmail.modify",
-    "https://www.googleapis.com/auth/gmail.send",
 ]
 
 
@@ -79,6 +79,7 @@ def _load_client_credentials() -> tuple[str, str]:
 
 async def authorize_account_flow(
     db: AsyncSession,
+    include_send: bool = False,
 ) -> dict[str, Any]:
     """
     Launches Google OAuth consent in the user's browser via InstalledAppFlow,
@@ -89,10 +90,14 @@ async def authorize_account_flow(
     if not config_path or not config_path.exists():
         raise PolicyViolationError("OAuth client secret file not found.")
 
+    requested_scopes = [*GMAIL_SCOPES]
+    if include_send:
+        requested_scopes.append(GMAIL_SEND_SCOPE)
+
     def _run_flow() -> Any:
         flow = InstalledAppFlow.from_client_secrets_file(
             str(config_path),
-            scopes=GMAIL_SCOPES,
+            scopes=requested_scopes,
         )
         return flow.run_local_server(port=0, prompt="consent")
 
@@ -101,7 +106,7 @@ async def authorize_account_flow(
         creds = await asyncio.to_thread(_run_flow)
     except Exception as exc:
         logger.warning("oauth_consent_cancelled_or_failed", error=str(exc))
-        raise AppError("OAUTH_CANCELLED", f"Google authentication was cancelled or failed: {str(exc)}")
+        raise AppError("OAUTH_CANCELLED", f"Google authentication was cancelled or failed: {str(exc)}") from exc
 
     # 1. Fetch user profile from Gmail API to get the authentic verified email
     try:
@@ -122,17 +127,21 @@ async def authorize_account_flow(
             if "has not been used in project" in err_msg or "is disabled" in err_msg:
                 raise PolicyViolationError(
                     "Gmail API is disabled in your Google Cloud Project (1087527250168). "
-                    "Please enable the 'Gmail API' in Google Cloud Console under APIs & Services -> Enabled APIs & Services, then retry."
-                )
+                    "Enable the Gmail API in Google Cloud Console under APIs & Services, then retry."
+                ) from exc
             if "insufficient" in err_msg.lower() or "permission" in err_msg.lower():
                 raise PolicyViolationError(
-                    "Permission not granted: When signing in, you must check 'View your email messages and settings' to grant read-only access."
-                )
-            raise AppError("GMAIL_API_ERROR", f"Google API error ({exc.resp.status}): {err_msg}")
-        raise AppError("OAUTH_FAILED", f"Could not retrieve Gmail profile: {str(exc)}")
+                    "Permission not granted. During sign-in, allow the requested Gmail read access."
+                ) from exc
+            raise AppError(
+                "GMAIL_API_ERROR", f"Google API error ({exc.resp.status}): {err_msg}"
+            ) from exc
+        raise AppError("OAUTH_FAILED", f"Could not retrieve Gmail profile: {str(exc)}") from exc
 
     if not email_address:
         raise AppError("OAUTH_FAILED", "Could not retrieve verified email address from Google.")
+
+    granted_scopes = sorted(set(requested_scopes).intersection(creds.scopes or requested_scopes))
 
     local_profile = await db.get(LocalProfile, settings.local_profile_id)
     if local_profile is None:
@@ -165,18 +174,16 @@ async def authorize_account_flow(
             profile_id=settings.local_profile_id,
             email_address=email_address,
             status="active",
-            granted_scopes=GMAIL_SCOPES,
+            granted_scopes=granted_scopes,
         )
         db.add(account)
         await db.flush()
     else:
         if account.profile_id not in {None, settings.local_profile_id}:
-            raise PolicyViolationError(
-                "This Gmail account is already linked to another local profile."
-            )
+            raise PolicyViolationError("This Gmail account is already linked to another local profile.")
         account.profile_id = settings.local_profile_id
         account.status = "active"
-        account.granted_scopes = GMAIL_SCOPES
+        account.granted_scopes = granted_scopes
         await db.flush()
 
     # 4. Save OAuthCredential with encrypted tokens
@@ -242,24 +249,19 @@ async def fetch_and_ingest_messages(
     cred = cred_res.scalar_one_or_none()
     if not cred:
         raise PolicyViolationError(
-            f"Account '{account.email_address}' has not completed Google OAuth consent. "
-            "Please click Authorize."
+            f"Account '{account.email_address}' has not completed Google OAuth consent. Please click Authorize."
         )
 
     client_id, client_secret = _load_client_credentials()
-    refresh_token = KeyringVault.retrieve_token(account_id, fallback_encrypted=cred.encrypted_refresh_token, decrypt_func=decrypt_secret)
-    access_token = (
-        decrypt_secret(cred.encrypted_access_token) if cred.encrypted_access_token else None
+    refresh_token = KeyringVault.retrieve_token(
+        account_id, fallback_encrypted=cred.encrypted_refresh_token, decrypt_func=decrypt_secret
     )
+    access_token = decrypt_secret(cred.encrypted_access_token) if cred.encrypted_access_token else None
 
     chk_stmt = select(SyncCheckpoint).where(SyncCheckpoint.gmail_account_id == account_id)
     chk_res = await db.execute(chk_stmt)
     existing_checkpoint = chk_res.scalar_one_or_none()
-    start_history_id = (
-        existing_checkpoint.history_id
-        if (existing_checkpoint and not ignore_checkpoint)
-        else None
-    )
+    start_history_id = existing_checkpoint.history_id if (existing_checkpoint and not ignore_checkpoint) else None
 
     creds = Credentials(
         token=access_token,
@@ -371,8 +373,8 @@ async def fetch_and_ingest_messages(
 
         full_msgs = []
         if raw_msg_refs:
-            import time
             import threading
+            import time
             from concurrent.futures import ThreadPoolExecutor
 
             thread_local = threading.local()
@@ -385,14 +387,9 @@ async def fetch_and_ingest_messages(
             def _fetch_single(ref_id: str) -> dict[str, Any] | None:
                 delay = 0.5
                 thread_service = get_thread_service()
-                for attempt in range(4):
+                for _attempt in range(4):
                     try:
-                        return (
-                            thread_service.users()
-                            .messages()
-                            .get(userId="me", id=ref_id, format="full")
-                            .execute()
-                        )
+                        return thread_service.users().messages().get(userId="me", id=ref_id, format="full").execute()
                     except Exception as e:
                         err_str = str(e).lower()
                         status_code = getattr(getattr(e, "resp", None), "status", None)
@@ -408,7 +405,9 @@ async def fetch_and_ingest_messages(
                         return None
                 return None
 
-            workers = min(10, max(1, len(raw_msg_refs)))
+            # Keep Gmail download and parsing work gentle on low-core laptops.
+            # This limits concurrency, not the number of messages synchronized.
+            workers = min(1, max(1, len(raw_msg_refs)))
             with ThreadPoolExecutor(max_workers=workers) as executor:
                 fetched_results = list(executor.map(_fetch_single, [r["id"] for r in raw_msg_refs if r.get("id")]))
                 full_msgs = [m for m in fetched_results if m is not None]
@@ -416,15 +415,26 @@ async def fetch_and_ingest_messages(
             if not full_msgs and raw_msg_refs:
                 raise AppError(
                     "GMAIL_MESSAGE_FETCH_FAILED",
-                    "A message could not be fetched. No messages from this batch were imported; "
-                    "retry the manual sync.",
+                    "A message could not be fetched. No messages from this batch were imported; retry the manual sync.",
                     status_code=502,
                 )
-        return full_msgs, next_page, current_history_id, creds.token, creds.expiry, creds.refresh_token
+        return (
+            full_msgs,
+            next_page,
+            current_history_id,
+            creds.token,
+            creds.expiry,
+            creds.refresh_token,
+        )
 
-    raw_messages, next_page_token, history_id, access_token, expiry, updated_refresh_token = (
-        await asyncio.to_thread(_sync_worker)
-    )
+    (
+        raw_messages,
+        next_page_token,
+        history_id,
+        access_token,
+        expiry,
+        updated_refresh_token,
+    ) = await asyncio.to_thread(_sync_worker)
 
     # Persist refreshed credentials before parsing/ingesting mail so a later
     # message-processing failure does not discard a successful token rotation.
@@ -443,9 +453,7 @@ async def fetch_and_ingest_messages(
         thread_id = raw.get("threadId", gmail_msg_id)
         internal_date_ms = int(raw.get("internalDate", 0))
         internal_date = (
-            datetime.fromtimestamp(internal_date_ms / 1000, tz=UTC)
-            if internal_date_ms > 0
-            else datetime.now(UTC)
+            datetime.fromtimestamp(internal_date_ms / 1000, tz=UTC) if internal_date_ms > 0 else datetime.now(UTC)
         )
         labels = raw.get("labelIds", ["INBOX"])
         snippet = raw.get("snippet", "")
@@ -463,28 +471,22 @@ async def fetch_and_ingest_messages(
 
         to_hdr = headers.get("to", "")
         to_recipients = getaddresses([to_hdr])
-        recipients = [
-            {"type": "to", "name": name, "address": addr} for name, addr in to_recipients if addr
-        ]
+        recipients = [{"type": "to", "name": name, "address": addr} for name, addr in to_recipients if addr]
 
         cc_hdr = headers.get("cc", "")
         if cc_hdr:
             cc_recipients = getaddresses([cc_hdr])
-            recipients.extend(
-                [{"type": "cc", "name": name, "address": addr} for name, addr in cc_recipients if addr]
-            )
+            recipients.extend([{"type": "cc", "name": name, "address": addr} for name, addr in cc_recipients if addr])
 
         bcc_hdr = headers.get("bcc", "")
         if bcc_hdr:
             bcc_recipients = getaddresses([bcc_hdr])
-            recipients.extend(
-                [{"type": "bcc", "name": name, "address": addr} for name, addr in bcc_recipients if addr]
-            )
+            recipients.extend([{"type": "bcc", "name": name, "address": addr} for name, addr in bcc_recipients if addr])
 
         # Parse text/HTML body & attachments
         parsed_payload = parse_gmail_payload(payload)
 
-        ingested_email = await ingest_email_record(
+        await ingest_email_record(
             session=db,
             account_id=account.id,
             gmail_message_id=gmail_msg_id,
@@ -528,6 +530,9 @@ async def fetch_and_ingest_messages(
         if job:
             job.progress_current += ingested_count
             updated_scope = dict(job.scope_json or {})
+            updated_scope["account_email"] = str(account.email_address)
+            updated_scope["emails_fetched"] = ingested_count
+            updated_scope["operation_title"] = "Incremental Gmail Sync"
             if next_page_token:
                 updated_scope["next_page_token"] = next_page_token
             else:
@@ -586,7 +591,7 @@ async def full_historical_sync(
     total_ingested = 0
     token_holder: list[str | None] = []
 
-    for page_idx in range(max_pages):
+    for _page_idx in range(max_pages):
         token_holder.clear()
         ingested = await fetch_and_ingest_messages(
             db=db,

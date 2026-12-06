@@ -32,10 +32,7 @@ def redact_sensitive_data(
 
     def _clean(val: Any) -> Any:
         if isinstance(val, dict):
-            return {
-                k: ("[REDACTED]" if k.lower() in SENSITIVE_KEYS else _clean(v))
-                for k, v in val.items()
-            }
+            return {k: ("[REDACTED]" if k.lower() in SENSITIVE_KEYS else _clean(v)) for k, v in val.items()}
         if isinstance(val, list):
             return [_clean(x) for x in val]
         return val

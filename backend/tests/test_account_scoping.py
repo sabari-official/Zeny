@@ -172,9 +172,7 @@ async def test_email_list_route_returns_only_requested_account(
     )
     await db_session.commit()
 
-    response = await client.get(
-        f"/api/v1/emails?account_id={account_a.id}&limit=100", headers=auth_headers
-    )
+    response = await client.get(f"/api/v1/emails?account_id={account_a.id}&limit=100", headers=auth_headers)
     assert response.status_code == 200
     payload = response.json()
     assert len(payload) == 1
@@ -214,12 +212,119 @@ async def test_email_route_hides_account_owned_by_another_local_profile(
     db_session.add(foreign_account)
     await db_session.commit()
 
-    response = await client.get(
-        f"/api/v1/emails?account_id={foreign_account.id}", headers=auth_headers
-    )
+    response = await client.get(f"/api/v1/emails?account_id={foreign_account.id}", headers=auth_headers)
     assert response.status_code == 200
     assert response.json() == []
     assert foreign_account.profile_id != settings.local_profile_id
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("method", "route"),
+    [
+        ("patch", "toggle-star"),
+        ("patch", "toggle-read"),
+        ("post", "archive"),
+        ("post", "trash"),
+        ("get", "summary"),
+    ],
+)
+async def test_email_actions_reject_accounts_from_another_local_profile(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    auth_headers: dict[str, str],
+    method: str,
+    route: str,
+) -> None:
+    user = AppUser(email=f"foreign_action_{route}@example.com")
+    profile = LocalProfile(display_name="Foreign action profile")
+    db_session.add_all([user, profile])
+    await db_session.flush()
+    account = GmailAccount(
+        user_id=user.id,
+        profile_id=profile.id,
+        email_address=f"{route}@foreign.example",
+        status="active",
+    )
+    db_session.add(account)
+    await db_session.flush()
+    thread = EmailThread(
+        gmail_account_id=account.id,
+        gmail_thread_id=f"thread-{route}",
+        last_message_at=datetime.now(UTC),
+    )
+    db_session.add(thread)
+    await db_session.flush()
+    email = Email(
+        gmail_account_id=account.id,
+        thread_id=thread.id,
+        gmail_message_id=f"message-{route}",
+        internal_date=datetime.now(UTC),
+        from_address="sender@foreign.example",
+        subject="Foreign profile message",
+        content_hash=f"hash-{route}",
+    )
+    db_session.add(email)
+    await db_session.commit()
+
+    response = await client.request(
+        method,
+        f"/api/v1/emails/{email.id}/{route}?account_id={account.id}",
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_star_action_does_not_report_success_when_gmail_rejects_change(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    auth_headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user = AppUser(email="gmail_rejection@example.test")
+    db_session.add(user)
+    await db_session.flush()
+    account = GmailAccount(
+        user_id=user.id,
+        profile_id=settings.local_profile_id,
+        email_address="gmail_rejection@example.test",
+        status="active",
+    )
+    db_session.add(account)
+    await db_session.flush()
+    thread = EmailThread(gmail_account_id=account.id, gmail_thread_id="rejection-thread")
+    db_session.add(thread)
+    await db_session.flush()
+    email = Email(
+        gmail_account_id=account.id,
+        thread_id=thread.id,
+        gmail_message_id="rejection-message",
+        internal_date=datetime.now(UTC),
+        from_address="sender@example.test",
+        subject="Remote mutation rejection",
+        content_hash="gmail-rejection-hash",
+        is_starred=False,
+        provider_labels=["INBOX"],
+    )
+    db_session.add(email)
+    await db_session.commit()
+
+    async def reject_remote_change(**kwargs: object) -> bool:
+        return False
+
+    monkeypatch.setattr("backend.app.api.v1.emails.modify_remote_gmail_labels", reject_remote_change)
+    response = await client.patch(
+        f"/api/v1/emails/{email.id}/toggle-star?account_id={account.id}",
+        headers=auth_headers,
+    )
+
+    await db_session.refresh(email)
+    assert response.status_code == 502
+    assert response.json()["error"]["code"] == "GMAIL_MODIFY_FAILED"
+    assert email.is_starred is False
+    assert email.provider_labels == ["INBOX"]
 
 
 @pytest.mark.asyncio
@@ -287,9 +392,7 @@ async def test_disconnect_clears_local_token_and_reports_revocation(
     response = await client.post(f"/api/v1/accounts/{account.id}/disconnect", headers=auth_headers)
 
     assert response.status_code == 200
-    assert response.json()["provider_revocation"] == (
-        "revoked" if provider_revoked else "not_confirmed"
-    )
+    assert response.json()["provider_revocation"] == ("revoked" if provider_revoked else "not_confirmed")
     assert revoked_tokens == ["plain-encrypted-refresh"]
     await db_session.refresh(account)
     assert account.status == "disconnected"

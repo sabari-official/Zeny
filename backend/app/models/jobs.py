@@ -47,9 +47,7 @@ class ProcessingJob(Base):
         String(50), default="queued", index=True
     )  # queued, running, completed, failed, cancelled, interrupted
     trigger_source: Mapped[str] = mapped_column(String(50), default="user_action")
-    scope_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON().with_variant(JSONB, "postgresql"), default=dict
-    )
+    scope_json: Mapped[dict[str, Any]] = mapped_column(JSON().with_variant(JSONB, "postgresql"), default=dict)
     idempotency_key: Mapped[str] = mapped_column(String(100), index=True)
 
     progress_current: Mapped[int] = mapped_column(Integer, default=0)
@@ -57,9 +55,7 @@ class ProcessingJob(Base):
 
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    cancel_requested_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    cancel_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     safe_error_code: Mapped[str | None] = mapped_column(String(100), nullable=True)
     safe_error_message: Mapped[str | None] = mapped_column(Text, nullable=True)

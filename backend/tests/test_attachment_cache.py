@@ -1,8 +1,9 @@
 import base64
+import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import MagicMock, patch
-import uuid
+
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import select
@@ -12,7 +13,6 @@ from backend.app.core.config import settings
 from backend.app.models.account import GmailAccount, OAuthCredential
 from backend.app.models.email import Email, EmailAttachment
 from backend.app.services.gmail.attachment_cache import (
-    fetch_and_cache_attachment,
     get_safe_attachment_cache_path,
     precache_attachments_for_email,
 )
@@ -26,7 +26,7 @@ def test_attachment_safe_path_sanitization(tmp_path: Path) -> None:
         "..\\..\\Windows\\System32\\cmd.exe",
         "foo/bar/nested.pdf",
         "malicious\x00file.png",
-        'test*file:name?.pdf',
+        "test*file:name?.pdf",
     ]
     for raw in traversal_filenames:
         safe_path = get_safe_attachment_cache_path(att_id, raw)
@@ -107,8 +107,14 @@ async def test_attachment_download_and_caching(
 
     with (
         patch("backend.app.services.gmail.attachment_cache.build", return_value=mock_service),
-        patch("backend.app.services.gmail.attachment_cache._load_client_credentials", return_value=("id", "sec")),
-        patch("backend.app.services.gmail.attachment_cache.KeyringVault.retrieve_token", return_value="ref_token"),
+        patch(
+            "backend.app.services.gmail.attachment_cache._load_client_credentials",
+            return_value=("id", "sec"),
+        ),
+        patch(
+            "backend.app.services.gmail.attachment_cache.KeyringVault.retrieve_token",
+            return_value="ref_token",
+        ),
         patch("backend.app.services.gmail.attachment_cache.decrypt_secret", return_value="acc_token"),
     ):
         resp = await client.get(
@@ -121,9 +127,7 @@ async def test_attachment_download_and_caching(
         assert 'filename="financial_summary.pdf"' in resp.headers["content-disposition"]
 
         # Verify DB status updated to downloaded
-        updated_att = await db_session.scalar(
-            select(EmailAttachment).where(EmailAttachment.id == att_id)
-        )
+        updated_att = await db_session.scalar(select(EmailAttachment).where(EmailAttachment.id == att_id))
         assert updated_att.download_status == "downloaded"
         assert updated_att.local_storage_ref is not None
         assert Path(updated_att.local_storage_ref).exists()
@@ -230,4 +234,3 @@ async def test_precache_attachments_for_email_filtering(
         assert mock_fetch.call_count == 1
         call_kwargs = mock_fetch.call_args.kwargs
         assert call_kwargs["attachment"].id == att_pdf.id
-

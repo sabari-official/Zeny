@@ -47,9 +47,7 @@ class TaskUpdateRequest(BaseModel):
     title: str | None = Field(default=None, max_length=500)
     description: str | None = None
     due_at: datetime | None = None
-    status: str | None = Field(
-        default=None, description="suggested, accepted, dismissed, completed"
-    )
+    status: str | None = Field(default=None, description="suggested, accepted, dismissed, completed")
 
 
 class ApprovalResponse(BaseModel):
@@ -225,12 +223,14 @@ async def extract_tasks_from_email(
             await db.refresh(t)
 
     all_email_tasks = (
-        await db.execute(
-            select(ActionItem)
-            .where(ActionItem.source_email_id == email.id)
-            .order_by(ActionItem.created_at.desc())
+        (
+            await db.execute(
+                select(ActionItem).where(ActionItem.source_email_id == email.id).order_by(ActionItem.created_at.desc())
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
 
     return [
         TaskResponse(
@@ -268,9 +268,7 @@ async def update_task(
     valid_statuses = {"suggested", "accepted", "dismissed", "completed"}
     if payload.status:
         if payload.status not in valid_statuses:
-            raise PolicyViolationError(
-                f"Status must be one of: {', '.join(sorted(valid_statuses))}"
-            )
+            raise PolicyViolationError(f"Status must be one of: {', '.join(sorted(valid_statuses))}")
         task.status = payload.status
 
     if payload.title is not None:
@@ -341,9 +339,7 @@ async def stage_action_proposal(
     engine = ActionApprovalEngine(db)
     from datetime import timedelta
 
-    expires_at = datetime.now(UTC).replace(microsecond=0) + timedelta(
-        seconds=payload.expires_in_seconds
-    )
+    expires_at = datetime.now(UTC).replace(microsecond=0) + timedelta(seconds=payload.expires_in_seconds)
 
     approval = await engine.stage_proposal(
         user_id=acct.user_id,
@@ -377,9 +373,7 @@ async def approve_action_proposal(
     stmt = (
         select(ActionApproval)
         .join(GmailAccount, ActionApproval.gmail_account_id == GmailAccount.id)
-        .where(
-            ActionApproval.id == approval_id, GmailAccount.profile_id == settings.local_profile_id
-        )
+        .where(ActionApproval.id == approval_id, GmailAccount.profile_id == settings.local_profile_id)
     )
     res = await db.execute(stmt)
     approval_rec = res.scalar_one_or_none()
@@ -416,9 +410,7 @@ async def execute_action_proposal(
     stmt = (
         select(ActionApproval)
         .join(GmailAccount, ActionApproval.gmail_account_id == GmailAccount.id)
-        .where(
-            ActionApproval.id == approval_id, GmailAccount.profile_id == settings.local_profile_id
-        )
+        .where(ActionApproval.id == approval_id, GmailAccount.profile_id == settings.local_profile_id)
     )
     res = await db.execute(stmt)
     approval_rec = res.scalar_one_or_none()

@@ -31,10 +31,7 @@ async def test_task_extraction_service_identifies_actions_and_evidence() -> None
         from_address="boss@example.com",
         subject="Action Needed: Final Project Review",
         snippet="Please review the document",
-        body_text=(
-            "Please review the Q4 financial report by 2026-11-15. "
-            "We need to submit before Dec 1."
-        ),
+        body_text=("Please review the Q4 financial report by 2026-11-15. We need to submit before Dec 1."),
         internal_date=datetime.now(UTC),
         content_hash="hash123",
     )
@@ -190,28 +187,20 @@ async def test_action_approval_engine_cryptographic_verification(
 
     # 2. Reject tampered payload during approval
     with pytest.raises(AppError) as exc:
-        await engine.approve_proposal(
-            user_id=user.id, approval_id=approval.id, payload=tampered_payload
-        )
+        await engine.approve_proposal(user_id=user.id, approval_id=approval.id, payload=tampered_payload)
     assert exc.value.code == "PAYLOAD_HASH_MISMATCH"
 
     # 3. Approve with valid payload
-    approved = await engine.approve_proposal(
-        user_id=user.id, approval_id=approval.id, payload=valid_payload
-    )
+    approved = await engine.approve_proposal(user_id=user.id, approval_id=approval.id, payload=valid_payload)
     assert approved.status == "approved"
 
     # 4. Consume single-use approval
-    consumed = await engine.consume_approval(
-        user_id=user.id, approval_id=approval.id, payload=valid_payload
-    )
+    consumed = await engine.consume_approval(user_id=user.id, approval_id=approval.id, payload=valid_payload)
     assert consumed.status == "consumed"
 
     # 5. Re-executing single-use approval must fail
     with pytest.raises(AppError) as exc_reconsume:
-        await engine.consume_approval(
-            user_id=user.id, approval_id=approval.id, payload=valid_payload
-        )
+        await engine.consume_approval(user_id=user.id, approval_id=approval.id, payload=valid_payload)
     assert exc_reconsume.value.code == "INVALID_APPROVAL_STATE"
 
 

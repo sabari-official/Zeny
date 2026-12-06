@@ -1,80 +1,10 @@
-def synthesize_smart_draft_fallback(
-    prompt: str,
-    tone: str = "professional",
-    original_email_context: str | None = None,
-) -> dict[str, str]:
-    """Generates an immediate, polished email draft when LLM inference is offline or rate-limited."""
-    tone_clean = (tone or "professional").lower()
-
-    # Extract original subject if available
-    subject = "Draft Response"
-    if original_email_context and "Subject:" in original_email_context:
-        for line in original_email_context.splitlines():
-            if line.startswith("Subject:"):
-                orig_subj = line.replace("Subject:", "").strip()
-                subject = f"Re: {orig_subj}" if not orig_subj.lower().startswith("re:") else orig_subj
-                break
-
-    # Determine greeting & closing
-    if tone_clean == "friendly":
-        greeting = "Hi there,"
-        closing = "Warmly,\n"
-    elif tone_clean == "concise":
-        greeting = "Hi,"
-        closing = "Thanks,\n"
-    elif tone_clean == "formal":
-        greeting = "Dear Sir/Madam,"
-        closing = "Sincerely,\n"
-    else:  # professional
-        greeting = "Hello,"
-        closing = "Best regards,\n"
-
-    prompt_lower = prompt.lower()
-    if any(k in prompt_lower for k in ["confirm", "accept", "yes", "agree"]):
-        body_content = (
-            "Thank you for reaching out.\n\n"
-            "I am pleased to confirm that I have received your message and accept the details outlined. "
-            "Please feel free to send across any additional documentation, agenda, or next steps at your earliest convenience."
-        )
-    elif any(k in prompt_lower for k in ["reschedule", "postpone", "later", "delay", "conflict"]):
-        body_content = (
-            "Thank you for getting in touch.\n\n"
-            "Due to an unforeseen schedule conflict, I would like to kindly request rescheduling our discussion. "
-            "Could you please share your availability for later this week or early next week so we can find a mutually suitable time?"
-        )
-    elif any(k in prompt_lower for k in ["detail", "agenda", "ask", "question", "clarif"]):
-        body_content = (
-            "Thank you for your email.\n\n"
-            "Could you please provide a few more details or share the specific agenda regarding this request? "
-            "Having that context will help ensure we are completely aligned and prepared for the next steps."
-        )
-    elif any(k in prompt_lower for k in ["decline", "reject", "cannot", "unable", "busy", "bandwidth"]):
-        body_content = (
-            "Thank you for considering me and reaching out regarding this opportunity.\n\n"
-            "Unfortunately, due to my current bandwidth and existing commitments, I am unable to take this on at this time. "
-            "I appreciate your understanding and wish you continued success with the initiative."
-        )
-    else:
-        body_content = (
-            "Thank you for your message.\n\n"
-            f"Regarding your inquiry: {prompt.strip()}.\n\n"
-            "Please let me know if you have any questions or require any further clarification."
-        )
-
-    full_body = f"{greeting}\n\n{body_content}\n\n{closing}"
-
-    return {
-        "suggested_subject": subject,
-        "suggested_body": full_body,
-        "tone": tone,
-    }
-
 import asyncio
 import base64
+import re
+import uuid
 from email.message import EmailMessage
 from functools import partial
 from typing import Any
-import uuid
 
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
@@ -106,9 +36,7 @@ async def send_live_gmail_message(
 ) -> str:
     """Builds an RFC 2822 MIME message and transmits it via the Gmail API."""
     if not cred or not cred.encrypted_refresh_token:
-        raise PolicyViolationError(
-            f"Account '{account.email_address}' has not completed Google OAuth authorization."
-        )
+        raise PolicyViolationError(f"Account '{account.email_address}' has not completed Google OAuth authorization.")
 
     client_id, client_secret = _load_client_credentials()
     refresh_token = KeyringVault.retrieve_token(account.id, fallback_encrypted=cred.encrypted_refresh_token)
@@ -120,7 +48,10 @@ async def send_live_gmail_message(
         token_uri="https://oauth2.googleapis.com/token",
         client_id=client_id,
         client_secret=client_secret,
-        scopes=["https://www.googleapis.com/auth/gmail.send", "https://www.googleapis.com/auth/gmail.modify"],
+        scopes=[
+            "https://www.googleapis.com/auth/gmail.send",
+            "https://www.googleapis.com/auth/gmail.modify",
+        ],
         expiry=_google_token_expiry(cred.access_token_expires_at),
     )
 
@@ -157,7 +88,14 @@ async def send_live_gmail_message(
             body_payload["threadId"] = thread_id
 
         res = service.users().messages().send(userId="me", body=body_payload).execute()
-        return res.get("id", ""), creds.token, creds.expiry
+        message_id = res.get("id")
+        if not isinstance(message_id, str) or not message_id.strip():
+            raise AppError(
+                "GMAIL_SEND_INVALID_RESPONSE",
+                "Gmail did not confirm the sent message. Check Sent before retrying.",
+                status_code=502,
+            )
+        return message_id, creds.token, creds.expiry
 
     try:
         sent_id, new_token, new_expiry = await asyncio.to_thread(_send)
@@ -169,7 +107,42 @@ async def send_live_gmail_message(
     except AppError:
         raise
     except Exception as exc:
-        raise AppError("GMAIL_SEND_FAILED", f"Failed to send email via Gmail API: {exc}", status_code=502) from exc
+        http_status = getattr(getattr(exc, "resp", None), "status", None)
+        if http_status == 401:
+            raise AppError(
+                "GMAIL_AUTH_REFRESH_FAILED",
+                "Gmail sign-in has expired. Reconnect this account, then try again.",
+                status_code=401,
+            ) from exc
+        if http_status == 403:
+            raise AppError(
+                "GMAIL_PERMISSION_DENIED",
+                "Google denied permission to send from this account. Reconnect it and allow sending access.",
+                status_code=403,
+            ) from exc
+        if http_status == 400:
+            raise AppError(
+                "GMAIL_MESSAGE_REJECTED",
+                "Gmail rejected the message details. Review the recipient addresses and message, then try again.",
+                status_code=400,
+            ) from exc
+        if http_status == 429:
+            raise AppError(
+                "GMAIL_RATE_LIMITED",
+                "Google is limiting sends for now. Wait a little, then try again.",
+                status_code=429,
+            ) from exc
+        if isinstance(http_status, int) and http_status >= 500:
+            raise AppError(
+                "GMAIL_TEMPORARILY_UNAVAILABLE",
+                "Google could not confirm the send. Check Sent before trying again.",
+                status_code=502,
+            ) from exc
+        raise AppError(
+            "GMAIL_SEND_FAILED",
+            "Gmail could not confirm the send. Check Sent before retrying.",
+            status_code=502,
+        ) from exc
 
 
 async def modify_remote_gmail_labels(
@@ -181,8 +154,9 @@ async def modify_remote_gmail_labels(
 ) -> bool:
     """Modifies Gmail labels remotely with automatic error resilience."""
     try:
-        from backend.app.models.account import OAuthCredential
         from sqlalchemy import select
+
+        from backend.app.models.account import OAuthCredential
 
         cred = await db.scalar(select(OAuthCredential).where(OAuthCredential.gmail_account_id == account_id))
         if not cred or not cred.encrypted_refresh_token:
@@ -240,6 +214,8 @@ class AIDraftAssistant:
         tone: str = "professional",  # professional, friendly, concise, formal
         original_email_context: str | None = None,
         model: str = "llama3.2:1b",
+        session=None,
+        user_id: uuid.UUID | None = None,
     ) -> dict[str, str]:
         """Generate email subject and body suggestions based on intent or email context."""
         system_instruction = (
@@ -256,25 +232,82 @@ class AIDraftAssistant:
 
         # Model routing with ultra-resilient automatic fallback
         try:
-            reply_text = await ModelRouter.route_chat_query(
-                user_id=uuid.uuid4(),
-                messages=[
-                    {"role": "system", "content": system_instruction},
-                    {"role": "user", "content": user_content},
-                ],
-                requested_model=model,
-                task_type="ai_draft_compose",
+            reply_text = await asyncio.wait_for(
+                ModelRouter.route_chat_query(
+                    user_id=user_id or uuid.uuid4(),
+                    messages=[
+                        {"role": "system", "content": system_instruction},
+                        {"role": "user", "content": user_content},
+                    ],
+                    requested_model=model,
+                    task_type="ai_draft_compose",
+                    session=session if user_id is not None else None,
+                ),
+                timeout=75.0,
             )
-        except Exception:
-            return synthesize_smart_draft_fallback(prompt, tone, original_email_context)
+        except AppError as exc:
+            if exc.code == "OLLAMA_UNREACHABLE":
+                message = (
+                    "The local writing helper is not ready. Open Ollama or check the model in Settings, then try again."
+                )
+            elif exc.code == "OLLAMA_ERROR" and "404" in exc.message:
+                message = (
+                    "The selected writing model is not installed. "
+                    "Choose an installed model in Settings, then try again."
+                )
+            elif exc.code == "GEMINI_PERMISSION_DENIED":
+                message = (
+                    "Google Gemini rejected your API key (HTTP 403: billing or free-tier access is not enabled "
+                    "for this project). Switch to 'On this laptop' or update GEMINI_API_KEY."
+                )
+            elif exc.code in {"GEMINI_API_KEY_MISSING", "GEMINI_INFERENCE_FAILED"}:
+                message = "Online writing help could not respond. Check the online model settings, then try again."
+            elif exc.code == "OLLAMA_CALL_FAILED":
+                message = "The local writing model took too long to respond. Wait a moment and try again."
+            elif exc.code == "POLICY_VIOLATION":
+                message = (
+                    "This model is not allowed by your privacy choice. Choose a permitted model in Settings, "
+                    "then try again."
+                )
+            else:
+                message = "The writing helper could not respond. Check the model in Settings, then try again."
+            raise AppError("AI_DRAFT_FAILED", message, status_code=503) from exc
+        except TimeoutError as exc:
+            raise AppError(
+                "AI_DRAFT_FAILED",
+                "The writing helper took too long to respond. Wait a moment and try again.",
+                status_code=503,
+            ) from exc
+        except Exception as exc:
+            raise AppError(
+                "AI_DRAFT_FAILED",
+                "The writing helper could not respond. Check the model in Settings, then try again.",
+                status_code=503,
+            ) from exc
 
-        # Parse suggested subject and body
-        subject = "Draft Response"
-        body = reply_text
-        if "Subject:" in reply_text:
-            parts = reply_text.split("Subject:", 1)[1].split("\n", 1)
-            subject = parts[0].strip()
-            body = parts[1].strip() if len(parts) > 1 else ""
+        # Small local models may return the requested message without the
+        # optional Subject label. Keep that useful text instead of discarding it.
+        if not isinstance(reply_text, str) or not reply_text.strip():
+            raise AppError(
+                "AI_DRAFT_INVALID_RESPONSE",
+                "The AI model returned an empty draft. Try again or use a different model.",
+                status_code=502,
+            )
+        clean_reply = reply_text.strip()
+        clean_reply = re.sub(r"^```(?:text|email|markdown)?\s*|\s*```$", "", clean_reply, flags=re.IGNORECASE).strip()
+        subject_match = re.search(r"(?:^|\n)\s*Subject\s*:\s*(.+?)(?:\r?\n|$)", clean_reply, flags=re.IGNORECASE)
+        if subject_match:
+            subject = subject_match.group(1).strip()
+            body = clean_reply[subject_match.end():].strip()
+        else:
+            subject = ""
+            body = clean_reply
+        if not body:
+            raise AppError(
+                "AI_DRAFT_INVALID_RESPONSE",
+                "The AI returned a subject but no message text. Ask it to try again or enter the message yourself.",
+                status_code=502,
+            )
 
         return {
             "suggested_subject": subject,

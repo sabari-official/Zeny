@@ -73,9 +73,9 @@ const CATEGORY_META: Record<
   },
   security_and_system: {
     icon: ShieldAlert,
-    accentColor: "text-rose-500",
-    badgeBg: "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20",
-    borderActive: "border-rose-500 ring-2 ring-rose-500/20 bg-rose-500/5",
+    accentColor: "text-red-500",
+    badgeBg: "bg-red-500/10 text-red-600 dark:text-red-400 border-red-500/20",
+    borderActive: "border-red-500 ring-2 ring-red-500/20 bg-red-500/5",
     description: "Sign-in alerts, 2FA codes & critical security warnings",
   },
 };
@@ -90,15 +90,15 @@ export const CategoryCommandHub: React.FC<CategoryCommandHubProps> = ({
   const activeCategoryKey = currentView.startsWith("cat:") ? currentView.replace("cat:", "") : null;
 
   return (
-    <div className="px-4 py-3 bg-card border-b border-border select-none">
+    <div className="px-4 py-2.5 bg-card border-b border-border select-none animate-kinetic-fade">
       {/* Category Filter Chips Ribbon */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-2 scrollbar-none">
+      <div className="flex items-center gap-1.5 overflow-x-auto pb-1.5 scrollbar-none">
         <button
           type="button"
           onClick={() => onSelectCategory("all")}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold shrink-0 transition-all cursor-pointer ${
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold shrink-0 active:scale-95 transition-all cursor-pointer ${
             isAllMail
-              ? "bg-primary text-primary-foreground shadow-xs"
+              ? "bg-primary text-primary-foreground shadow-elevation-1 font-bold"
               : "bg-muted/60 hover:bg-muted text-muted-foreground hover:text-foreground border border-border"
           }`}
         >
@@ -122,10 +122,10 @@ export const CategoryCommandHub: React.FC<CategoryCommandHubProps> = ({
               key={cat.category}
               type="button"
               onClick={() => onSelectCategory(`cat:${cat.category}`)}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium shrink-0 transition-all cursor-pointer border ${
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium shrink-0 active:scale-95 transition-all cursor-pointer border ${
                 isSelected
-                  ? "bg-primary text-primary-foreground border-primary shadow-xs font-bold"
-                  : "bg-card hover:bg-accent text-foreground border-border hover:border-border/80"
+                  ? "bg-primary text-primary-foreground border-primary shadow-elevation-1 font-bold"
+                  : "bg-card hover:bg-muted text-foreground border-border hover:border-border/80"
               }`}
               title={meta.description}
             >
@@ -139,7 +139,7 @@ export const CategoryCommandHub: React.FC<CategoryCommandHubProps> = ({
                 {cat.total_count}
               </span>
               {cat.urgent_count > 0 && !isSelected && (
-                <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0" title={`${cat.urgent_count} urgent`} />
+                <span className="w-1.5 h-1.5 rounded-full bg-red-500 shrink-0" title={`${cat.urgent_count} urgent`} />
               )}
             </button>
           );
@@ -162,13 +162,13 @@ export const CategoryCommandHub: React.FC<CategoryCommandHubProps> = ({
                     onSelectCategory(`cat:${cat.category}`);
                   }
                 }}
-                className="group relative p-2.5 rounded-xl bg-muted/30 hover:bg-muted/70 border border-border/80 hover:border-primary/40 transition-all cursor-pointer flex flex-col justify-between shadow-2xs hover:shadow-xs hover:scale-[1.02]"
+                className="group relative p-2.5 rounded-2xl bg-card hover:bg-muted/60 border border-border hover:border-primary/50 transition-all cursor-pointer flex flex-col justify-between shadow-2xs hover:shadow-xs hover:scale-[1.02]"
               >
                 <div className="flex items-center justify-between gap-1 mb-1.5">
                   <span className="text-base">{cat.emoji}</span>
                   <div className="flex items-center gap-1">
                     {cat.urgent_count > 0 && (
-                      <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-rose-500/10 text-rose-500 border border-rose-500/20 font-mono">
+                      <span className="text-[9px] font-bold px-1.5 py-0.2 rounded-full bg-red-500/10 text-red-600 dark:text-red-400 border border-red-500/20 font-mono">
                         {cat.urgent_count} urgent
                       </span>
                     )}

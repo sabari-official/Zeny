@@ -26,6 +26,27 @@ import {
 } from "../../types";
 import { secureFetch } from "../../services/apiClient";
 
+interface SpeechRecognitionEventLike extends Event {
+  results: ArrayLike<ArrayLike<{ transcript: string }>>;
+}
+
+interface SpeechRecognitionLike {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+
+type SpeechRecognitionConstructor = new () => SpeechRecognitionLike;
+type WindowWithSpeechRecognition = Window & {
+  SpeechRecognition?: SpeechRecognitionConstructor;
+  webkitSpeechRecognition?: SpeechRecognitionConstructor;
+};
+
 interface AssistantDrawerProps {
   isOpen: boolean;
   onClose: () => void;
@@ -86,14 +107,14 @@ const ExecutiveAnswerView: React.FC<ExecutiveAnswerViewProps> = ({
   onOpenSource,
 }) => {
   const hasExecutiveSections =
-    content.includes("### 📌 Executive Summary") ||
-    content.includes("### 📊 Key Signals") ||
-    content.includes("### ⚡ Action Items");
+    /###\s*(?:📌\s*)?Executive Summary/i.test(content) ||
+    /###\s*(?:📊\s*)?Key Signals/i.test(content) ||
+    /###\s*(?:⚡\s*)?(?:Action Items|Recommended Next Steps)/i.test(content);
 
-  const renderTextWithCitations = (text: string) => {
+  const renderInlineTokens = (text: string) => {
     const parts = text.split(/(\[\d+\])/g);
     return parts.map((part, i) => {
-      const match = part.match(/\[(\d+)\]/);
+      const match = part.match(/^\[(\d+)\]$/);
       if (match) {
         const index = parseInt(match[1], 10) - 1;
         const src = sources[index];
@@ -103,101 +124,167 @@ const ExecutiveAnswerView: React.FC<ExecutiveAnswerViewProps> = ({
               key={i}
               type="button"
               onClick={() => onOpenSource({ account_id: src.account_id, email_id: src.email_id })}
-              className="inline-flex items-center mx-1 px-1.5 py-0.2 rounded-md bg-primary/10 hover:bg-primary/20 text-primary text-[10px] font-mono font-bold border border-primary/20 transition-all hover:scale-105 cursor-pointer"
-              title={`View cited email: ${src.subject}`}
+              className="inline-flex items-center mx-0.5 px-1.5 py-0.5 rounded-md bg-primary/12 hover:bg-primary/20 text-primary text-[10px] font-mono font-bold border border-primary/25 transition-colors cursor-pointer align-baseline"
+              title={`Open cited email: ${src.subject}`}
             >
               [{match[1]}]
             </button>
           );
         }
       }
-      const boldParts = part.split(/(\*\*[^*]+\*\*)/g);
-      return boldParts.map((bp, bidx) => {
-        if (bp.startsWith("**") && bp.endsWith("**")) {
+      const boldAndCode = part.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+      return boldAndCode.map((token, tidx) => {
+        if (token.startsWith("**") && token.endsWith("**")) {
           return (
-            <strong key={bidx} className="font-semibold text-foreground">
-              {bp.slice(2, -2)}
+            <strong key={`${i}-${tidx}`} className="font-semibold text-foreground">
+              {token.slice(2, -2)}
             </strong>
           );
         }
-        return bp;
+        if (token.startsWith("`") && token.endsWith("`")) {
+          return (
+            <span
+              key={`${i}-${tidx}`}
+              className="font-medium text-foreground/90 bg-muted/80 px-1.5 py-0.5 rounded text-[11px]"
+            >
+              {token.slice(1, -1)}
+            </span>
+          );
+        }
+        return token;
       });
     });
   };
 
   if (!hasExecutiveSections) {
+    const paragraphs = content
+      .split(/\n{2,}/)
+      .map((p) => p.trim())
+      .filter(Boolean);
     return (
-      <div className="whitespace-pre-wrap leading-relaxed space-y-1.5 font-sans text-xs">
-        {renderTextWithCitations(content)}
+      <div className="space-y-2.5 text-[12.5px] leading-relaxed text-foreground/95 break-words [overflow-wrap:anywhere]">
+        {paragraphs.map((para, idx) => {
+          const lines = para.split("\n").map((l) => l.trim()).filter(Boolean);
+          const isList = lines.length > 0 && lines.every((l) => /^[-*•]\s+/.test(l) || /^\d+\.\s+/.test(l));
+          if (isList) {
+            return (
+              <ul key={idx} className="space-y-1.5 pl-1">
+                {lines.map((line, lidx) => (
+                  <li key={lidx} className="flex items-start gap-2">
+                    <span className="mt-1.5 h-1.5 w-1.5 rounded-full bg-primary/70 shrink-0" />
+                    <span className="min-w-0 flex-1">{renderInlineTokens(line.replace(/^(?:[-*•]|\d+\.)\s+/, ""))}</span>
+                  </li>
+                ))}
+              </ul>
+            );
+          }
+          if (para.startsWith("### ")) {
+            return (
+              <h4 key={idx} className="text-[11px] font-bold uppercase tracking-wider text-primary pt-1">
+                {para.replace(/^###\s+/, "")}
+              </h4>
+            );
+          }
+          return (
+            <p key={idx} className="leading-relaxed">
+              {renderInlineTokens(para)}
+            </p>
+          );
+        })}
       </div>
     );
   }
 
   const summaryMatch = content.match(
-    /### 📌 Executive Summary\s*([\s\S]*?)(?=### 📊 Key Signals|### ⚡ Action Items|$)/
+    /###\s*(?:📌\s*)?Executive Summary\s*([\s\S]*?)(?=###\s*(?:📊\s*)?Key Signals|###\s*(?:⚡\s*)?(?:Action Items|Recommended Next Steps)|$)/i
   );
-  const signalsMatch = content.match(/### 📊 Key Signals\s*([\s\S]*?)(?=### ⚡ Action Items|$)/);
-  const actionsMatch = content.match(/### ⚡ Action Items[^\n]*\s*([\s\S]*?)$/);
+  const signalsMatch = content.match(
+    /###\s*(?:📊\s*)?Key Signals\s*([\s\S]*?)(?=###\s*(?:⚡\s*)?(?:Action Items|Recommended Next Steps)|$)/i
+  );
+  const actionsMatch = content.match(/###\s*(?:⚡\s*)?(?:Action Items|Recommended Next Steps)[^\n]*\s*([\s\S]*?)$/i);
 
   const summaryText = summaryMatch ? summaryMatch[1].trim() : "";
   const signalsText = signalsMatch ? signalsMatch[1].trim() : "";
   const actionsText = actionsMatch ? actionsMatch[1].trim() : "";
 
+  const signalLines = signalsText
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0)
+    .reduce<string[]>((acc, line) => {
+      if (/^(?:[-*•]|\d+\.)\s+/.test(line) || acc.length === 0) {
+        acc.push(line.replace(/^(?:[-*•]|\d+\.)\s+/, ""));
+      } else {
+        acc[acc.length - 1] = `${acc[acc.length - 1]} ${line}`;
+      }
+      return acc;
+    }, []);
+
   return (
-    <div className="space-y-3 text-xs leading-relaxed">
+    <div className="space-y-3 text-xs leading-relaxed min-w-0 [overflow-wrap:anywhere]">
       {summaryText && (
-        <div className="p-3 rounded-xl bg-primary/5 border border-primary/15 shadow-2xs space-y-1">
-          <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-primary">
-            <span>📌</span>
-            <span>Executive Briefing</span>
+        <div className="border-l-2 border-primary pl-3 py-0.5 space-y-1">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-primary">
+            Executive Summary
           </div>
-          <div className="text-foreground/90 font-medium leading-relaxed">
-            {renderTextWithCitations(summaryText)}
+          <div className="text-[12.5px] text-foreground font-medium leading-relaxed">
+            {renderInlineTokens(summaryText)}
           </div>
         </div>
       )}
 
-      {signalsText && (
-        <div className="space-y-1.5">
-          <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground px-0.5">
-            <span>📊</span>
-            <span>Key Signals &amp; Evidence</span>
+      {signalLines.length > 0 && (
+        <div className="space-y-1.5 min-w-0">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground px-0.5">
+            Key Signals
           </div>
-          <div className="space-y-1.5">
-            {signalsText
-              .split("\n")
-              .filter((l) => l.trim().length > 0)
-              .map((line, idx) => {
-                const cleanLine = line.replace(/^-\s*/, "");
+          <div className="rounded-xl bg-card/90 border border-border/80 divide-y divide-border/50 overflow-hidden">
+            {signalLines.map((cleanLine, idx) => {
+              const structured = cleanLine.match(/^\*\*([^*]+)\*\*\s*\((?:`([^`]+)`|([^)]+))\)\s*:\s*([\s\S]+)$/);
+              if (structured) {
+                const sender = structured[1].trim();
+                const subj = (structured[2] || structured[3] || "").trim();
+                const detail = structured[4].trim();
                 return (
-                  <div
-                    key={idx}
-                    className="p-2.5 rounded-xl bg-card border border-border hover:border-primary/40 transition-colors shadow-2xs space-y-1"
-                  >
-                    <div className="text-foreground text-[11px] leading-relaxed">
-                      {renderTextWithCitations(cleanLine)}
+                  <div key={idx} className="px-3 py-2.5 space-y-1 min-w-0 hover:bg-muted/30 transition-colors">
+                    <div className="flex items-center justify-between gap-2 min-w-0">
+                      <span className="font-semibold text-[11.5px] text-foreground truncate">{sender}</span>
+                      {subj && (
+                        <span className="text-[10px] text-muted-foreground truncate max-w-[58%] bg-muted/70 px-1.5 py-0.5 rounded">
+                          {subj}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11.5px] text-foreground/85 leading-relaxed break-words">
+                      {renderInlineTokens(detail)}
                     </div>
                   </div>
                 );
-              })}
+              }
+              return (
+                <div key={idx} className="px-3 py-2.5 text-[11.5px] text-foreground/90 leading-relaxed break-words">
+                  {renderInlineTokens(cleanLine)}
+                </div>
+              );
+            })}
           </div>
         </div>
       )}
 
       {actionsText && (
-        <div className="space-y-1.5">
-          <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400 px-0.5">
-            <span>⚡</span>
-            <span>Recommended Actions</span>
+        <div className="rounded-xl bg-emerald-500/5 border border-emerald-500/20 px-3 py-2.5 space-y-1.5">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+            Action Items &amp; Next Steps
           </div>
-          <div className="p-2.5 rounded-xl bg-emerald-500/5 border border-emerald-500/20 text-foreground text-[11px] space-y-1">
+          <div className="space-y-1 text-[11.5px] text-foreground">
             {actionsText
               .split("\n")
-              .filter((l) => l.trim().length > 0)
+              .map((l) => l.trim())
+              .filter(Boolean)
               .map((line, idx) => (
-                <div key={idx} className="flex items-start gap-1.5">
+                <div key={idx} className="flex items-start gap-2">
                   <span className="text-emerald-500 shrink-0 font-bold">•</span>
-                  <span>{renderTextWithCitations(line.replace(/^-\s*/, ""))}</span>
+                  <span className="min-w-0 flex-1">{renderInlineTokens(line.replace(/^(?:[-*•]|\d+\.)\s+/, ""))}</span>
                 </div>
               ))}
           </div>
@@ -219,8 +306,8 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
   onTaskCreated,
   width = 420,
   onResize,
-  onSwitchToTasks,
-  tasksCount,
+  onSwitchToTasks: _onSwitchToTasks,
+  tasksCount: _tasksCount,
 }) => {
   const isResizingRef = useRef(false);
 
@@ -264,12 +351,13 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [executedActionIds, setExecutedActionIds] = useState<Set<string>>(new Set());
+  const [expandedSourcesByMsg, setExpandedSourcesByMsg] = useState<Record<string, boolean>>({});
 
   // Voice & Interaction states
   const [isListening, setIsListening] = useState(false);
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
-  const recognitionRef = useRef<any>(null);
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -280,8 +368,8 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
   }, [messages, isLoading]);
 
   const toggleListening = () => {
-    const SpeechRecognition =
-      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    const speechWindow = window as WindowWithSpeechRecognition;
+    const SpeechRecognition = speechWindow.SpeechRecognition || speechWindow.webkitSpeechRecognition;
     if (!SpeechRecognition) {
       alert("Speech recognition is not supported in this browser/environment.");
       return;
@@ -296,7 +384,7 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
       recognition.interimResults = false;
       recognition.lang = "en-US";
 
-      recognition.onresult = (event: any) => {
+      recognition.onresult = (event: SpeechRecognitionEventLike) => {
         const transcript = event.results?.[0]?.[0]?.transcript || "";
         setInputQuery((prev) => (prev ? `${prev} ${transcript}` : transcript));
         setIsListening(false);
@@ -348,15 +436,19 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
   };
 
   const handleExecuteTask = async (act: AssistantActionProposal) => {
-    if (!act.payload.account_id) return;
+    const accountId = act.payload.account_id;
+    if (typeof accountId !== "string") return;
+    const title = act.payload.title;
+    const description = act.payload.description;
+    const sourceEmailId = act.payload.source_email_id;
     try {
       const res = await secureFetch("/tasks", {
         method: "POST",
         body: JSON.stringify({
-          account_id: act.payload.account_id,
-          title: act.payload.title || act.title,
-          description: act.payload.description,
-          source_email_id: act.payload.source_email_id,
+          account_id: accountId,
+          title: typeof title === "string" ? title : act.title,
+          description: typeof description === "string" ? description : undefined,
+          source_email_id: typeof sourceEmailId === "string" ? sourceEmailId : undefined,
         }),
       });
       if (res.ok) {
@@ -370,12 +462,16 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
 
   const handleExecuteDraftReply = (act: AssistantActionProposal) => {
     if (onDraftReply) {
+      const payloadText = (key: string) => {
+        const value = act.payload[key];
+        return typeof value === "string" ? value : "";
+      };
       onDraftReply({
-        to: act.payload.to || "",
-        subject: act.payload.subject || "",
-        body: act.payload.body || "",
-        emailId: act.payload.email_id,
-        accountId: act.payload.account_id,
+        to: payloadText("to"),
+        subject: payloadText("subject"),
+        body: payloadText("body"),
+        emailId: payloadText("email_id") || undefined,
+        accountId: payloadText("account_id") || undefined,
       });
     }
   };
@@ -490,8 +586,8 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
 
       <aside
         style={width ? { width: `${width}px` } : undefined}
-        className="fixed lg:static inset-y-0 right-0 w-full lg:w-auto border-l border-border bg-card flex flex-col h-full shadow-2xl z-40 transition-all select-none animate-in slide-in-from-right duration-200 relative shrink-0"
-        aria-label="Universal AI Assistant"
+        className="fixed lg:static inset-y-0 right-0 w-full lg:w-auto border-l border-border bg-card flex flex-col h-full shadow-elevation-3 z-40 transition-all select-none animate-kinetic-fade relative shrink-0"
+        aria-label="Email help"
       >
         {/* Left Drag Handle */}
         <div
@@ -502,45 +598,30 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
           <div className="w-1 h-12 rounded-full bg-border/80 group-hover:bg-primary group-active:bg-primary transition-all group-hover:scale-y-125 shadow-2xs" />
         </div>
 
-        {/* Header - Unified Tab Switcher */}
-        <div className="p-3 border-b border-border flex items-center justify-between bg-card gap-2">
-          <div className="flex items-center gap-1 bg-muted/60 p-0.5 rounded-xl border border-border">
-            <button
-              type="button"
-              className="px-3 py-1 rounded-lg text-xs font-bold bg-card text-foreground shadow-xs flex items-center gap-1.5"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-primary" />
-              <span>Zendaya</span>
-            </button>
-            {onSwitchToTasks && (
-              <button
-                type="button"
-                onClick={onSwitchToTasks}
-                className="px-3 py-1 rounded-lg text-xs font-medium text-muted-foreground hover:text-foreground flex items-center gap-1.5 transition-colors cursor-pointer"
-              >
-                <CheckSquare className="w-3.5 h-3.5" />
-                <span>Action Items</span>
-                {tasksCount !== undefined && tasksCount > 0 && (
-                  <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-primary/10 text-primary font-bold">
-                    {tasksCount}
-                  </span>
-                )}
-              </button>
-            )}
+        {/* Header - Dedicated Single-Purpose Header */}
+        <div className="p-3.5 border-b border-border flex items-center justify-between bg-card">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary shadow-2xs">
+              <Sparkles className="w-4 h-4" />
+            </div>
+            <div className="flex flex-col">
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-bold text-foreground tracking-tight">Zendaya</span>
+                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" title="Online & Ready" />
+              </div>
+                <span className="text-[10px] text-muted-foreground font-medium">Help with your email</span>
+            </div>
           </div>
 
-          <div className="flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" title="Zendaya Ready" />
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-1.5 rounded-lg hover:bg-accent text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
-              title="Close Panel (Esc)"
-              aria-label="Close Assistant"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg hover:bg-accent text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+            title="Close Panel (Esc)"
+            aria-label="Close Assistant"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
 
 
@@ -568,10 +649,10 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
               className={`flex flex-col ${msg.role === "user" ? "items-end" : "items-start"}`}
             >
               <div
-                className={`rounded-2xl p-3.5 text-xs max-w-[92%] leading-relaxed shadow-2xs ${
+                className={`rounded-2xl p-3.5 text-xs leading-relaxed shadow-2xs min-w-0 overflow-hidden break-words ${
                   msg.role === "user"
-                    ? "bg-primary text-primary-foreground rounded-br-none font-medium"
-                    : "bg-muted text-foreground rounded-bl-none border border-border"
+                    ? "max-w-[88%] bg-primary text-primary-foreground rounded-br-none font-medium"
+                    : "w-full bg-muted/65 text-foreground rounded-bl-none border border-border/80"
                 }`}
               >
                 {/* Assistant Message Header Bar */}
@@ -579,20 +660,27 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
                   <div className="flex items-center justify-between gap-1.5 mb-2 pb-1.5 border-b border-border/40">
                     <span
                       className={`text-[9px] px-2 py-0.5 rounded-full font-semibold flex items-center gap-1 ${
-                        msg.model.includes("gemini")
+                        msg.model === "zeny-smart-synthesis"
+                          ? "bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20"
+                          : msg.model.includes("gemini")
                           ? "bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20"
                           : "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20"
                       }`}
                     >
-                      {msg.model.includes("gemini") ? (
+                      {msg.model === "zeny-smart-synthesis" ? (
+                        <>
+                          <AlertCircle className="h-2.5 w-2.5" />
+                          <span>Quick mail search</span>
+                        </>
+                      ) : msg.model.includes("gemini") ? (
                         <>
                           <Sparkles className="h-2.5 w-2.5" />
-                          <span>Cloud AI</span>
+                          <span>Online help</span>
                         </>
                       ) : (
                         <>
                           <Shield className="h-2.5 w-2.5" />
-                          <span>On-Device AI</span>
+                          <span>On this laptop</span>
                         </>
                       )}
                     </span>
@@ -627,6 +715,12 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
                   </div>
                 )}
 
+                {msg.role === "assistant" && msg.model === "zeny-smart-synthesis" && (
+                  <p className="mb-2 text-[10px] text-amber-700 dark:text-amber-300" role="status">
+                    The AI helper didn’t respond. This is a basic summary of matching messages.
+                  </p>
+                )}
+
                 {/* User Message Edit Tool */}
                 {msg.role === "user" && (
                   <div className="flex items-center justify-between gap-2 mb-1 opacity-80">
@@ -653,35 +747,76 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
 
                 {/* Citations & Evidence Excerpts */}
                 {msg.sources && msg.sources.length > 0 && (
-                  <div className="mt-3 pt-2.5 border-t border-border/60 space-y-1.5">
-                    <span className="text-[10px] font-bold text-muted-foreground uppercase flex items-center gap-1">
-                      <FileText className="h-3 w-3" />
-                      Referenced Messages ({msg.sources.length})
-                    </span>
-                    {msg.sources.map((src) => (
+                  <div className="mt-3 pt-2.5 border-t border-border/60 space-y-2 min-w-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-bold text-muted-foreground uppercase flex items-center gap-1">
+                        <FileText className="h-3 w-3" />
+                        Referenced Messages ({msg.sources.length})
+                      </span>
                       <button
                         type="button"
-                        key={`${src.account_id}:${src.email_id}`}
                         onClick={() =>
-                          onOpenSource({ account_id: src.account_id, email_id: src.email_id })
+                          setExpandedSourcesByMsg((prev) => ({ ...prev, [msg.id]: !prev[msg.id] }))
                         }
-                        className="block w-full p-2.5 bg-background/80 rounded-xl border border-border text-left text-xs text-foreground space-y-1 hover:border-primary transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary cursor-pointer"
-                        aria-label={`Open email: ${src.subject}`}
+                        className="text-[10px] font-semibold text-primary hover:underline cursor-pointer"
                       >
-                        <div className="flex items-center justify-between gap-1">
-                          <div className="font-semibold truncate text-[11px]">{src.subject}</div>
-                          {src.cited && (
-                            <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 font-medium shrink-0">
-                              Cited
-                            </span>
-                          )}
-                        </div>
-                        <blockquote className="italic text-[10px] text-muted-foreground border-l-2 border-primary pl-1.5 truncate">
-                          {src.excerpt}
-                        </blockquote>
-                        <span className="text-[10px] text-primary font-medium">Open referenced email →</span>
+                        {expandedSourcesByMsg[msg.id] ? "Hide excerpts" : "Show excerpts"}
                       </button>
-                    ))}
+                    </div>
+
+                    {!expandedSourcesByMsg[msg.id] ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        {msg.sources.map((src, sIdx) => (
+                          <button
+                            type="button"
+                            key={`${src.account_id}:${src.email_id}`}
+                            onClick={() =>
+                              onOpenSource({ account_id: src.account_id, email_id: src.email_id })
+                            }
+                            className="inline-flex items-center gap-1.5 max-w-full px-2.5 py-1 rounded-lg bg-background/90 border border-border hover:border-primary/60 text-left text-[11px] text-foreground transition-colors cursor-pointer"
+                            aria-label={`Open email: ${src.subject}`}
+                            title={src.excerpt}
+                          >
+                            <span className="font-mono text-[10px] font-bold text-primary shrink-0">
+                              [{sIdx + 1}]
+                            </span>
+                            <span className="truncate max-w-[200px] font-medium">{src.subject}</span>
+                            {src.cited && (
+                              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 shrink-0" title="Cited" />
+                            )}
+                          </button>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {msg.sources.map((src, sIdx) => (
+                          <button
+                            type="button"
+                            key={`${src.account_id}:${src.email_id}`}
+                            onClick={() =>
+                              onOpenSource({ account_id: src.account_id, email_id: src.email_id })
+                            }
+                            className="block w-full p-2.5 bg-background/85 rounded-xl border border-border text-left text-xs text-foreground space-y-1 hover:border-primary transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary cursor-pointer min-w-0 overflow-hidden"
+                            aria-label={`Open email: ${src.subject}`}
+                          >
+                            <div className="flex items-center justify-between gap-2 min-w-0">
+                              <div className="font-semibold truncate text-[11px]">
+                                <span className="font-mono text-primary mr-1">[{sIdx + 1}]</span>
+                                {src.subject}
+                              </div>
+                              {src.cited && (
+                                <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 font-medium shrink-0">
+                                  Cited
+                                </span>
+                              )}
+                            </div>
+                            <blockquote className="text-[10.5px] text-muted-foreground border-l-2 border-primary/70 pl-2 line-clamp-2 break-words">
+                              {src.excerpt}
+                            </blockquote>
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -748,7 +883,7 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
           {isLoading && (
             <div className="flex items-center gap-2 text-xs text-muted-foreground animate-pulse p-2">
               <Bot className="h-4 w-4 text-primary" />
-              <span>Synthesizing executive briefing from emails...</span>
+              <span>Looking through your messages…</span>
             </div>
           )}
 
@@ -771,7 +906,7 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
                   className="self-start mt-1 px-3 py-1.5 rounded-lg bg-primary text-primary-foreground font-semibold text-[11px] hover:opacity-90 flex items-center gap-1.5 shadow-xs cursor-pointer"
                 >
                   <Sparkles className="w-3 h-3" />
-                  <span>Retry with Cloud AI (Fast &amp; Accurate)</span>
+                  <span>Try online help</span>
                 </button>
               )}
             </div>
@@ -793,9 +928,9 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
                     ? "bg-card text-foreground shadow-xs font-bold"
                     : "text-muted-foreground hover:text-foreground"
                 }`}
-                title="Zendaya Fast - Instant On-Device Intelligence"
+                title="Keep your message on this laptop while getting a suggestion"
               >
-                <span>⚡ Zendaya Fast</span>
+                <span>On this laptop</span>
               </button>
               <button
                 type="button"
@@ -805,14 +940,14 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
                     ? "bg-primary text-primary-foreground shadow-xs font-bold"
                     : "text-muted-foreground hover:text-foreground"
                 }`}
-                title="Zendaya Deep - In-Depth Cloud Reasoning"
+                title="Selected message details may be sent to Google for an online suggestion"
               >
-                <span>✨ Zendaya Deep</span>
+                <span>Online help</span>
               </button>
             </div>
 
             <span className="text-[10px] text-muted-foreground font-medium">
-              {privacyMode === "cloud_allowed" ? "Cloud Reasoning" : "Private On-Device"}
+              {privacyMode === "cloud_allowed" ? "Message details go to Google" : "Message stays on this laptop"}
             </span>
           </div>
           {isListening && (
@@ -827,7 +962,7 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
               type="text"
               value={inputQuery}
               onChange={(e) => setInputQuery(e.target.value)}
-              placeholder="Ask Zendaya anything about your emails..."
+              placeholder="Ask about your messages…"
               aria-label="Ask the email assistant"
               className="flex-1 bg-muted/50 focus:bg-background border border-border rounded-xl px-3.5 py-2 text-xs text-foreground focus:ring-1 focus:ring-primary focus:outline-hidden placeholder:text-muted-foreground"
             />
@@ -841,7 +976,7 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
                   ? "bg-red-500 text-white border-red-600 animate-pulse"
                   : "bg-muted/70 hover:bg-muted border-border text-muted-foreground hover:text-foreground"
               }`}
-              title={isListening ? "Stop listening" : "Speak your query (Speech to Text)"}
+              title={isListening ? "Stop listening" : "Ask using your voice"}
             >
               {isListening ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
             </button>

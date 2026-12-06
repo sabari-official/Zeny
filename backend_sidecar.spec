@@ -1,7 +1,7 @@
 # PyInstaller Build Specification for Gmail AI Agent Backend Sidecar
 # -*- mode: python ; coding: utf-8 -*-
 
-from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_submodules
 
 block_cipher = None
 
@@ -46,15 +46,22 @@ hiddenimports = [
     'backend.app.services.ai.enrichment_worker',
     'backend.app.services.ai.briefing_service',
     'backend.app.services.gmail.attachment_cache',
+    'backend.app.services.gmail.live_render',
     'backend.app.services.audit.audit_service',
 ]
 
-datas = collect_data_files('bleach')
+bleach_datas = collect_data_files('bleach')
+certifi_datas = collect_data_files('certifi')
+googleapiclient_datas, googleapiclient_binaries, googleapiclient_hiddenimports = collect_all('googleapiclient')
+cryptography_datas, cryptography_binaries, cryptography_hiddenimports = collect_all('cryptography')
+datas = bleach_datas + certifi_datas + googleapiclient_datas
+binaries = googleapiclient_binaries + cryptography_binaries
+hiddenimports += googleapiclient_hiddenimports + cryptography_hiddenimports
 
 a = Analysis(
     ['backend/entrypoint.py'],
     pathex=['.'],
-    binaries=[],
+    binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],
@@ -80,7 +87,9 @@ exe = EXE(
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
+    # UPX has caused intermittent corruption of embedded Python extensions on
+    # Windows. Keep native modules intact so one-file extraction is reliable.
+    upx=False,
     console=False,
     disable_windowed_traceback=False,
     argv_emulation=False,

@@ -7,6 +7,12 @@ set "TMP=D:\temp"
 
 set "TARGET_BIN=%REPO_ROOT%\src-tauri\binaries\aura_backend-x86_64-pc-windows-msvc.exe"
 
+powershell.exe -NoProfile -ExecutionPolicy Bypass -Command ^
+  "$repo = [System.IO.Path]::GetFullPath('%REPO_ROOT%\src-tauri\target\debug'); " ^
+  "Get-Process -Name 'aura_backend','gmail-ai-agent' -ErrorAction SilentlyContinue | " ^
+  "Where-Object { $_.Path -and $_.Path.StartsWith($repo, [System.StringComparison]::OrdinalIgnoreCase) } | " ^
+  "Stop-Process -Force -ErrorAction SilentlyContinue" >nul 2>&1
+
 if "%~1"=="--if-needed" (
   if exist "%TARGET_BIN%" (
     echo [Sidecar] Reusing compiled sidecar binary at %TARGET_BIN%

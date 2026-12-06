@@ -1,7 +1,17 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.types import JSON
@@ -62,9 +72,7 @@ class Email(Base):
     body_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     body_html_sanitized: Mapped[str | None] = mapped_column(Text, nullable=True)
 
-    provider_labels: Mapped[list[str]] = mapped_column(
-        JSON().with_variant(JSONB, "postgresql"), default=list
-    )
+    provider_labels: Mapped[list[str]] = mapped_column(JSON().with_variant(JSONB, "postgresql"), default=list)
     is_unread: Mapped[bool] = mapped_column(Boolean, default=True)
     is_starred: Mapped[bool] = mapped_column(Boolean, default=False)
     content_hash: Mapped[str] = mapped_column(String(64), index=True)
@@ -96,9 +104,7 @@ class EmailRecipient(Base):
 
     __tablename__ = "email_recipients"
 
-    email_id: Mapped[uuid.UUID] = mapped_column(
-        UniversalUUID, ForeignKey("emails.id", ondelete="CASCADE"), index=True
-    )
+    email_id: Mapped[uuid.UUID] = mapped_column(UniversalUUID, ForeignKey("emails.id", ondelete="CASCADE"), index=True)
     recipient_type: Mapped[str] = mapped_column(String(10))  # to, cc, bcc
     display_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     email_address: Mapped[str] = mapped_column(String(255), index=True)
@@ -112,9 +118,7 @@ class EmailAttachment(Base):
 
     __tablename__ = "email_attachments"
 
-    email_id: Mapped[uuid.UUID] = mapped_column(
-        UniversalUUID, ForeignKey("emails.id", ondelete="CASCADE"), index=True
-    )
+    email_id: Mapped[uuid.UUID] = mapped_column(UniversalUUID, ForeignKey("emails.id", ondelete="CASCADE"), index=True)
     gmail_attachment_id: Mapped[str] = mapped_column(String(255))
     filename: Mapped[str] = mapped_column(String(255))
     mime_type: Mapped[str] = mapped_column(String(100))

@@ -11,7 +11,7 @@ if sys.stdout is None:
 if sys.stderr is None:
     sys.stderr = open(os.devnull, "w", encoding="utf-8")
 if sys.stdin is None:
-    sys.stdin = open(os.devnull, "r", encoding="utf-8")
+    sys.stdin = open(os.devnull, encoding="utf-8")
 
 import uvicorn
 

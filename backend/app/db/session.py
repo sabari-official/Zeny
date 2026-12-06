@@ -6,10 +6,9 @@ from typing import Any
 if sys.platform == "win32":
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
-from pathlib import Path
 from sqlalchemy import event
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from backend.app.core.config import settings
 
@@ -41,6 +40,7 @@ engine = create_async_engine(
 
 # Apply SQLite performance optimizations (WAL mode, normal synchronous, busy timeout)
 if "sqlite" in db_url:
+
     @event.listens_for(engine.sync_engine, "connect")
     def set_sqlite_pragma(dbapi_connection: Any, connection_record: Any) -> None:
         cursor = dbapi_connection.cursor()
@@ -48,6 +48,7 @@ if "sqlite" in db_url:
         cursor.execute("PRAGMA synchronous=NORMAL")
         cursor.execute("PRAGMA busy_timeout=30000")
         cursor.close()
+
 
 async_session_maker = async_sessionmaker(
     engine,
@@ -69,9 +70,10 @@ def is_postgres() -> bool:
 
 async def init_db() -> None:
     """Ensures database tables, FTS5 virtual tables, and triggers are created on startup."""
-    from backend.app.models.base import Base
-    import backend.app.models  # noqa: F401 - loads all models
     from sqlalchemy import text
+
+    import backend.app.models  # noqa: F401 - loads all models
+    from backend.app.models.base import Base
 
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
@@ -103,21 +105,15 @@ async def init_db() -> None:
         ]
 
         if "sqlite" in settings.database_url:
-            try:
-                table_check = await conn.execute(text("PRAGMA table_info(emails)"))
-                existing_cols = {row[1] for row in table_check.fetchall()}
-                if existing_cols:
-                    for col_name, col_type in email_columns_sqlite:
-                        if col_name not in existing_cols:
-                            await conn.execute(text(f"ALTER TABLE emails ADD COLUMN {col_name} {col_type}"))
-            except Exception:
-                pass
+            table_check = await conn.execute(text("PRAGMA table_info(emails)"))
+            existing_cols = {row[1] for row in table_check.fetchall()}
+            if existing_cols:
+                for col_name, col_type in email_columns_sqlite:
+                    if col_name not in existing_cols:
+                        await conn.execute(text(f"ALTER TABLE emails ADD COLUMN {col_name} {col_type}"))
         elif is_postgres():
-            try:
-                for col_name, col_type in email_columns_postgres:
-                    await conn.execute(text(f"ALTER TABLE emails ADD COLUMN IF NOT EXISTS {col_name} {col_type}"))
-            except Exception:
-                pass
+            for col_name, col_type in email_columns_postgres:
+                await conn.execute(text(f"ALTER TABLE emails ADD COLUMN IF NOT EXISTS {col_name} {col_type}"))
 
         # Initialize SQLite FTS5 Full-Text Search and auto-sync triggers
         if "sqlite" in settings.database_url:
@@ -143,8 +139,13 @@ async def init_db() -> None:
                     """
                     CREATE TRIGGER IF NOT EXISTS emails_ai AFTER INSERT ON emails
                     BEGIN
-                        INSERT INTO emails_fts(email_id, subject, body_text, from_name, from_address, snippet)
-                        VALUES (new.id, new.subject, new.body_text, new.from_name, new.from_address, new.snippet);
+                        INSERT INTO emails_fts(
+                            email_id, subject, body_text, from_name, from_address, snippet
+                        )
+                        VALUES (
+                            new.id, new.subject, new.body_text, new.from_name, new.from_address,
+                            new.snippet
+                        );
                     END;
                     """
                 )
@@ -169,8 +170,13 @@ async def init_db() -> None:
                     CREATE TRIGGER IF NOT EXISTS emails_au AFTER UPDATE ON emails
                     BEGIN
                         DELETE FROM emails_fts WHERE email_id = old.id;
-                        INSERT INTO emails_fts(email_id, subject, body_text, from_name, from_address, snippet)
-                        VALUES (new.id, new.subject, new.body_text, new.from_name, new.from_address, new.snippet);
+                        INSERT INTO emails_fts(
+                            email_id, subject, body_text, from_name, from_address, snippet
+                        )
+                        VALUES (
+                            new.id, new.subject, new.body_text, new.from_name, new.from_address,
+                            new.snippet
+                        );
                     END;
                     """
                 )
@@ -180,7 +186,9 @@ async def init_db() -> None:
             await conn.execute(
                 text(
                     """
-                    INSERT INTO emails_fts(email_id, subject, body_text, from_name, from_address, snippet)
+                    INSERT INTO emails_fts(
+                        email_id, subject, body_text, from_name, from_address, snippet
+                    )
                     SELECT id, subject, body_text, from_name, from_address, snippet
                     FROM emails
                     WHERE id NOT IN (SELECT email_id FROM emails_fts);

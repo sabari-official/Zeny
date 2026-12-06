@@ -1,6 +1,7 @@
 import hashlib
 import json
 import logging
+import re
 import sqlite3
 import uuid
 from dataclasses import dataclass
@@ -162,9 +163,7 @@ class SQLiteExportService:
 
             # Query & Export threads
             owned_account_ids = select(GmailAccount.id).where(GmailAccount.profile_id == profile_id)
-            thread_query = select(EmailThread).where(
-                EmailThread.gmail_account_id.in_(owned_account_ids)
-            )
+            thread_query = select(EmailThread).where(EmailThread.gmail_account_id.in_(owned_account_ids))
             if account_id:
                 thread_query = thread_query.where(EmailThread.gmail_account_id == account_id)
             thread_res = await session.execute(thread_query)
@@ -243,9 +242,8 @@ class SQLiteExportService:
 
         # Write companion manifest JSON
         from backend.app.db.session import is_postgres
-        loss_warning = (
-            "Portable export: does not include internal OAuth credentials or private encryption keys."
-        )
+
+        loss_warning = "Portable export: does not include internal OAuth credentials or private encryption keys."
         if is_postgres():
             loss_warning += " Does not include raw pgvector embeddings."
 
@@ -285,14 +283,22 @@ class RestorePreflightService:
         calculated_checksum = compute_file_sha256(backup_file)
 
         manifest_file = backup_file.with_suffix(".json")
-        expected_checksum = None
+        expected_checksum: str | None = None
         if manifest_file.exists():
             try:
                 with open(manifest_file, encoding="utf-8") as f:
                     manifest_data = json.load(f)
-                    expected_checksum = manifest_data.get("sha256_checksum")
-            except Exception:
-                pass
+                if not isinstance(manifest_data, dict):
+                    raise ValueError("Manifest must contain a JSON object.")
+                expected_checksum = manifest_data.get("sha256_checksum")
+                if not isinstance(expected_checksum, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_checksum):
+                    raise ValueError("Manifest checksum is missing or malformed.")
+            except (OSError, json.JSONDecodeError, ValueError) as exc:
+                raise AppError(
+                    "INVALID_BACKUP_MANIFEST",
+                    "Backup manifest is unreadable or has no valid SHA-256 checksum.",
+                    status_code=400,
+                ) from exc
 
         if expected_checksum and expected_checksum != calculated_checksum:
             raise AppError(
@@ -303,9 +309,23 @@ class RestorePreflightService:
 
         conn = sqlite3.connect(str(backup_file))
         try:
+            conn.execute("PRAGMA query_only=ON")
             cursor = conn.cursor()
             cursor.execute("SELECT name FROM sqlite_master WHERE type='table'")
             tables = [row[0] for row in cursor.fetchall()]
+
+            integrity_result = cursor.execute("PRAGMA quick_check").fetchone()
+            if not integrity_result or integrity_result[0] != "ok":
+                raise ValueError("SQLite integrity check failed.")
+
+            required_tables = {"accounts", "threads", "emails", "action_items", "metadata"}
+            missing_tables = sorted(required_tables.difference(tables))
+            if missing_tables:
+                raise ValueError(f"Required backup tables are missing: {', '.join(missing_tables)}")
+
+            export_version = cursor.execute("SELECT value FROM metadata WHERE key = ?", ("export_version",)).fetchone()
+            if not export_version or export_version[0] != "1.0.0":
+                raise ValueError("Unsupported or missing backup export version.")
 
             counts = {}
             for t in ["accounts", "threads", "emails", "action_items"]:
@@ -314,7 +334,9 @@ class RestorePreflightService:
                     counts[t] = cursor.fetchone()[0]
         except Exception as e:
             raise AppError(
-                "CORRUPT_BACKUP_FILE", f"Cannot read SQLite tables: {e}", status_code=400
+                "CORRUPT_BACKUP_FILE",
+                "Backup failed SQLite integrity or schema validation.",
+                status_code=400,
             ) from e
         finally:
             conn.close()
@@ -323,7 +345,9 @@ class RestorePreflightService:
             "file_path": str(backup_file),
             "file_size_bytes": backup_file.stat().st_size,
             "sha256_checksum": calculated_checksum,
-            "verified": True,
+            "structurally_valid": True,
+            "checksum_verified": expected_checksum is not None,
+            "verified": expected_checksum is not None,
             "tables_found": tables,
             "record_counts": counts,
             "target_compatibility": "compatible",
@@ -341,9 +365,7 @@ class DataRetentionService:
     """
 
     @staticmethod
-    async def prune_audit_logs(
-        session: AsyncSession, older_than: datetime, profile_id: uuid.UUID | None = None
-    ) -> int:
+    async def prune_audit_logs(session: AsyncSession, older_than: datetime, profile_id: uuid.UUID | None = None) -> int:
         """Prune audit logs older than the retention threshold."""
         stmt = delete(AuditEvent).where(
             AuditEvent.created_at < older_than,
@@ -388,19 +410,13 @@ class DataRetentionService:
             raise NotFoundError("Account not found for the active local profile.")
 
         # Embeddings
-        res_emb = await session.execute(
-            delete(EmailEmbedding).where(EmailEmbedding.gmail_account_id == account_id)
-        )
+        res_emb = await session.execute(delete(EmailEmbedding).where(EmailEmbedding.gmail_account_id == account_id))
         # Tasks
-        res_tsk = await session.execute(
-            delete(ActionItem).where(ActionItem.gmail_account_id == account_id)
-        )
+        res_tsk = await session.execute(delete(ActionItem).where(ActionItem.gmail_account_id == account_id))
         # Emails
         res_eml = await session.execute(delete(Email).where(Email.gmail_account_id == account_id))
         # Threads
-        res_thd = await session.execute(
-            delete(EmailThread).where(EmailThread.gmail_account_id == account_id)
-        )
+        res_thd = await session.execute(delete(EmailThread).where(EmailThread.gmail_account_id == account_id))
         await session.commit()
 
         def _count(r: Any) -> int:

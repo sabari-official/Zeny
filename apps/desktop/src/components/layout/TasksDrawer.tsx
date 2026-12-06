@@ -1,5 +1,5 @@
 import React, { useEffect } from "react";
-import { CheckCircle2, Clock, Trash2, Check, X, Sparkles } from "lucide-react";
+import { CheckCircle2, Clock, Trash2, Check, X } from "lucide-react";
 
 export interface ActionItemUI {
   id: string;
@@ -32,7 +32,7 @@ export const TasksDrawer: React.FC<TasksDrawerProps> = ({
   onCompleteTask,
   width = 420,
   onResize,
-  onSwitchToAssistant,
+  onSwitchToAssistant: _onSwitchToAssistant,
 }) => {
   const isResizingRef = React.useRef(false);
 
@@ -89,7 +89,7 @@ export const TasksDrawer: React.FC<TasksDrawerProps> = ({
         aria-modal="true"
         aria-label="AI Action Items and Follow-up Tasks"
         style={width ? { width: `${width}px` } : undefined}
-        className="fixed lg:static inset-y-0 right-0 w-full lg:w-auto bg-card border-l border-border shadow-2xl lg:shadow-none z-40 flex flex-col h-full animate-in slide-in-from-right duration-200 font-sans select-none text-foreground shrink-0 relative"
+        className="fixed lg:static inset-y-0 right-0 w-full lg:w-auto bg-card border-l border-border shadow-elevation-3 z-40 flex flex-col h-full animate-kinetic-fade font-sans select-none text-foreground shrink-0 relative"
       >
         {/* Left Drag Handle */}
         <div
@@ -100,42 +100,32 @@ export const TasksDrawer: React.FC<TasksDrawerProps> = ({
           <div className="w-1 h-12 rounded-full bg-border/80 group-hover:bg-primary group-active:bg-primary transition-all group-hover:scale-y-125 shadow-2xs" />
         </div>
 
-        {/* Header - Unified Tab Switcher */}
-        <div className="p-3 border-b border-border flex items-center justify-between bg-card gap-2">
-          <div className="flex items-center gap-1 bg-muted/60 p-0.5 rounded-xl border border-border">
-            {onSwitchToAssistant && (
-              <button
-                type="button"
-                onClick={onSwitchToAssistant}
-                className="px-3 py-1 rounded-lg text-xs font-medium text-muted-foreground hover:text-foreground flex items-center gap-1.5 transition-colors cursor-pointer"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-primary" />
-                <span>Zendaya</span>
-              </button>
-            )}
-            <button
-              type="button"
-              className="px-3 py-1 rounded-lg text-xs font-bold bg-card text-foreground shadow-xs flex items-center gap-1.5"
-            >
-              <CheckCircle2 className="w-3.5 h-3.5 text-primary" />
-              <span>Action Items</span>
-              <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-primary/10 text-primary font-bold">
-                {tasks.length}
-              </span>
-            </button>
+        {/* Header - Dedicated Single-Purpose Header */}
+        <div className="p-3.5 border-b border-border flex items-center justify-between bg-card">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary shadow-2xs">
+              <CheckCircle2 className="w-4 h-4" />
+            </div>
+            <div className="flex flex-col">
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-bold text-foreground tracking-tight">Action Items</span>
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-primary/10 text-primary font-bold">
+                  {tasks.length} Active
+                </span>
+              </div>
+              <span className="text-[10px] text-muted-foreground font-medium">Replies and reminders to follow up</span>
+            </div>
           </div>
 
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-1.5 rounded-lg hover:bg-accent text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
-              title="Close Panel (Esc)"
-              aria-label="Close Tasks"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg hover:bg-accent text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+            title="Close Panel (Esc)"
+            aria-label="Close Tasks"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
 
         {/* Task List */}

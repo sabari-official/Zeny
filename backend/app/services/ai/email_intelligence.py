@@ -11,17 +11,23 @@ from typing import Any
 from backend.app.core.config import settings
 from backend.app.observability.logging import get_logger
 from backend.app.services.ai.gemini_adapter import GeminiCloudAdapter
+from backend.app.services.ai.model_assignments import get_assigned_model
 from backend.app.services.ai.ollama_adapter import OllamaService
 
 logger = get_logger("zeny.ai.intelligence")
 
 CATEGORIZATION_PROMPT = """You are an intelligent executive email assistant.
 Analyze the email and produce a JSON response conforming strictly to the requested schema.
-Categorize the email accurately. You may select a canonical category slug (career_and_professional, education_and_academics, development_and_projects, finance_and_billing, commerce_and_orders, personal_and_social, security_and_system) or create a suitable descriptive snake_case slug (e.g. travel_and_trips, health_and_wellness, media_and_newsletters).
+Categorize the email accurately. Choose a canonical category slug from the list below,
+or create a descriptive snake_case slug such as travel_and_trips or health_and_wellness.
+Canonical slugs: career_and_professional, education_and_academics,
+development_and_projects, finance_and_billing, commerce_and_orders,
+personal_and_social, security_and_system.
 
 Schema:
 {
-  "category": string (snake_case category slug, e.g. "career_and_professional", "finance_and_billing", "development_and_projects"),
+  "category": string (snake_case slug such as "career_and_professional",
+    "finance_and_billing", or "development_and_projects"),
   "subcategory": string (specific topic, e.g. "internships", "invoices", "code_review", "security_alert"),
   "priority": "low" | "normal" | "high" | "critical",
   "intent": string (one crisp sentence describing the sender's goal or call-to-action),
@@ -43,7 +49,22 @@ def canonicalize_category(slug: str) -> str:
         return "career_and_professional"
     if any(k in s for k in ("education", "academic", "course", "campus", "exam", "university", "learning")):
         return "education_and_academics"
-    if any(k in s for k in ("development", "devops", "cloud", "tech", "tool", "project", "code", "github", "bug", "software", "pipeline")):
+    if any(
+        k in s
+        for k in (
+            "development",
+            "devops",
+            "cloud",
+            "tech",
+            "tool",
+            "project",
+            "code",
+            "github",
+            "bug",
+            "software",
+            "pipeline",
+        )
+    ):
         return "development_and_projects"
     if any(k in s for k in ("finance", "billing", "bank", "bill", "money", "pay", "tax", "invoice", "receipt")):
         return "finance_and_billing"
@@ -63,12 +84,14 @@ class EmailIntelligenceService:
     def report_cloud_rate_limited(cls, duration_seconds: float = 300.0) -> None:
         """Activates a temporary cooldown when cloud inference quota is exhausted."""
         import time
+
         cls._cloud_rate_limited_until = time.time() + duration_seconds
 
     @classmethod
     def is_cloud_rate_limited(cls) -> bool:
         """Returns True if the cloud provider is currently in rate-limit cooldown."""
         import time
+
         return time.time() < cls._cloud_rate_limited_until
 
     @classmethod
@@ -80,12 +103,13 @@ class EmailIntelligenceService:
         snippet: str | None,
         body_text: str | None,
         prefer_cloud: bool = False,
+        priority: bool = True,
     ) -> dict[str, Any]:
         """Analyzes an email to extract categorization, summary, priority, and suggested replies."""
         email_content = (
             f"From: {from_name or ''} <{from_address}>\n"
             f"Subject: {subject or '(No Subject)'}\n\n"
-            f"Content:\n{(body_text or snippet or '')[:4000]}"
+            f"Content:\n{(body_text or snippet or '')[:1200]}"
         )
 
         messages = [
@@ -94,28 +118,48 @@ class EmailIntelligenceService:
         ]
 
         raw_response = ""
+        assigned_model = get_assigned_model("email_summary_model")
         # 1. Determine model
-        if prefer_cloud and settings.ai_privacy_mode == "cloud_allowed" and not cls.is_cloud_rate_limited():
+        from backend.app.services.ai.capability_registry import get_model_capability
+
+        assigned_capability = get_model_capability(assigned_model)
+        if (
+            prefer_cloud
+            and assigned_capability is not None
+            and not assigned_capability.is_local
+            and settings.ai_privacy_mode == "cloud_allowed"
+            and not cls.is_cloud_rate_limited()
+        ):
             try:
                 raw_response = await GeminiCloudAdapter.generate_chat(
                     messages=messages,
-                    model="gemini-flash-lite-latest",
+                    model=assigned_model,
                 )
             except Exception as e:
                 err_str = str(e)
                 if "429" in err_str or "RESOURCE_EXHAUSTED" in err_str or "quota" in err_str.lower():
                     cls.report_cloud_rate_limited(300.0)
-                    logger.warning("gemini_rate_limit_cooldown_activated", cooldown_seconds=300, error=err_str[:200])
+                    logger.warning(
+                        "gemini_rate_limit_cooldown_activated",
+                        cooldown_seconds=300,
+                        error=err_str[:200],
+                    )
                 else:
                     logger.warning("gemini_intelligence_fallback_to_local", error=err_str)
 
         if not raw_response:
             if await OllamaService.check_reachability(settings.ollama_base_url):
                 try:
+                    local_model = (
+                        assigned_model
+                        if assigned_capability and assigned_capability.is_local
+                        else settings.ollama_chat_model
+                    )
                     raw_response = await OllamaService.generate_chat(
                         messages=messages,
-                        model=settings.ollama_chat_model,
+                        model=local_model,
                         base_url=settings.ollama_base_url,
+                        priority=priority,
                     )
                 except Exception as e:
                     logger.warning("ollama_intelligence_failed", error=str(e))
@@ -129,7 +173,7 @@ class EmailIntelligenceService:
             if cleaned.startswith("```"):
                 cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
                 cleaned = re.sub(r"\s*```$", "", cleaned)
-            
+
             # Extract outermost JSON block if conversational preamble is present
             json_match = re.search(r"\{.*\}", cleaned, re.DOTALL)
             json_text = json_match.group(0) if json_match else cleaned
@@ -207,30 +251,113 @@ class EmailIntelligenceService:
 
         # Urgency & Action detection
         is_urgent = any(k in text for k in ["urgent", "action required", "immediately", "deadline", "expires tonight"])
-        needs_reply = any(k in text for k in ["please reply", "let me know", "waiting for your response", "confirm if", "rsvp"])
-        is_action = is_urgent or needs_reply or any(k in text for k in ["sign", "review", "approve", "complete registration"])
+        needs_reply = any(
+            k in text
+            for k in [
+                "please reply",
+                "let me know",
+                "waiting for your response",
+                "confirm if",
+                "rsvp",
+            ]
+        )
+        is_action = (
+            is_urgent or needs_reply or any(k in text for k in ["sign", "review", "approve", "complete registration"])
+        )
 
         category = "personal_and_social"
         subcategory = "direct_correspondence"
         priority = "critical" if is_urgent else ("high" if is_action else "normal")
 
-        if any(k in text for k in ["invoice", "receipt", "payment", "bank", "bill", "subscription", "statement", "debit", "credit card"]):
+        if any(
+            k in text
+            for k in [
+                "invoice",
+                "receipt",
+                "payment",
+                "bank",
+                "bill",
+                "subscription",
+                "statement",
+                "debit",
+                "credit card",
+            ]
+        ):
             category = "finance_and_billing"
             subcategory = "invoices_and_receipts"
-        elif any(k in text for k in ["order", "shipped", "tracking", "delivery", "purchase", "package", "amazon", "cart"]):
+        elif any(
+            k in text
+            for k in [
+                "order",
+                "shipped",
+                "tracking",
+                "delivery",
+                "purchase",
+                "package",
+                "amazon",
+                "cart",
+            ]
+        ):
             category = "commerce_and_orders"
             subcategory = "shipping_and_delivery"
-        elif any(k in text for k in ["github", "gitlab", "pull request", "commit", "deployment", "pipeline", "docker", "aws", "bug"]):
+        elif any(
+            k in text
+            for k in [
+                "github",
+                "gitlab",
+                "pull request",
+                "commit",
+                "deployment",
+                "pipeline",
+                "docker",
+                "aws",
+                "bug",
+            ]
+        ):
             category = "development_and_projects"
             subcategory = "github_and_reviews"
-        elif any(k in text for k in ["job", "interview", "hiring", "offer", "candidate", "resume", "application", "career"]):
+        elif any(
+            k in text
+            for k in [
+                "job",
+                "interview",
+                "hiring",
+                "offer",
+                "candidate",
+                "resume",
+                "application",
+                "career",
+            ]
+        ):
             category = "career_and_professional"
             subcategory = "jobs_and_placements"
-        elif any(k in text for k in ["security alert", "password", "2fa", "verification code", "suspicious login", "sign-in attempt"]):
+        elif any(
+            k in text
+            for k in [
+                "security alert",
+                "password",
+                "2fa",
+                "verification code",
+                "suspicious login",
+                "sign-in attempt",
+            ]
+        ):
             category = "security_and_system"
             subcategory = "login_alerts_and_2fa"
             priority = "high"
-        elif any(k in text for k in ["course", "exam", "assignment", "grade", "university", "syllabus", "lecture", "student"]):
+        elif any(
+            k in text
+            for k in [
+                "course",
+                "exam",
+                "assignment",
+                "grade",
+                "university",
+                "syllabus",
+                "lecture",
+                "student",
+            ]
+        ):
             category = "education_and_academics"
             subcategory = "courses_and_certifications"
 
@@ -254,4 +381,3 @@ class EmailIntelligenceService:
                 "Could you provide further clarification?",
             ],
         }
-

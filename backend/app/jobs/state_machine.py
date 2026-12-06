@@ -25,9 +25,7 @@ ALLOWED_TRANSITIONS: dict[str, set[str]] = {
 
 class InvalidJobStateTransitionError(PolicyViolationError):
     def __init__(self, current_status: str, target_status: str):
-        super().__init__(
-            f"Illegal job state transition from '{current_status}' to '{target_status}'"
-        )
+        super().__init__(f"Illegal job state transition from '{current_status}' to '{target_status}'")
 
 
 async def transition_job_status(
@@ -72,9 +70,7 @@ async def transition_job_status(
     return job
 
 
-async def reconcile_interrupted_jobs_on_startup(
-    session: AsyncSession, profile_id: uuid.UUID | None = None
-) -> int:
+async def reconcile_interrupted_jobs_on_startup(session: AsyncSession, profile_id: uuid.UUID | None = None) -> int:
     """
     Non-negotiable startup check (ADR-007):
     Any job that was 'queued' or 'running' when the app last terminated
@@ -91,10 +87,7 @@ async def reconcile_interrupted_jobs_on_startup(
             status="interrupted",
             finished_at=datetime.now(UTC),
             safe_error_code="INTERRUPTED_ON_SHUTDOWN",
-            safe_error_message=(
-                "Job was interrupted by app exit or system shutdown. "
-                "User action required to resume."
-            ),
+            safe_error_message=("Job was interrupted by app exit or system shutdown. User action required to resume."),
         )
     )
     result: Any = await session.execute(stmt)

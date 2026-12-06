@@ -1,16 +1,21 @@
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.config import settings
-from backend.app.core.errors import NotFoundError
+from backend.app.core.errors import AppError, NotFoundError
 from backend.app.core.ownership import get_profile_account
 from backend.app.db.repositories.email_repository import EmailRepository
 from backend.app.db.session import get_db
+from backend.app.models.account import GmailAccount
+from backend.app.models.email import Email
+from backend.app.services.ai.email_intelligence import EmailIntelligenceService
+from backend.app.services.gmail.outbound import modify_remote_gmail_labels
 
 router = APIRouter(tags=["Emails"])
 
@@ -77,18 +82,11 @@ class CategorySummaryItem(BaseModel):
     urgent_count: int
 
 
-from sqlalchemy import case, func, select
-from backend.app.models.account import GmailAccount
-from backend.app.models.email import Email
-from backend.app.services.gmail.outbound import modify_remote_gmail_labels
-from backend.app.services.ai.email_intelligence import EmailIntelligenceService
-
-
 def _format_utc_iso(dt: datetime | None) -> str:
     if not dt:
-        return datetime.now(timezone.utc).isoformat()
+        return datetime.now(UTC).isoformat()
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
+        dt = dt.replace(tzinfo=UTC)
     return dt.isoformat()
 
 
@@ -114,6 +112,42 @@ def _serialize_email_item(e: Email) -> EmailListItem:
         needs_reply_soon=e.needs_reply_soon,
         is_action_required=e.is_action_required,
     )
+
+
+async def _get_owned_email(
+    db: AsyncSession,
+    account_id: uuid.UUID,
+    email_id: uuid.UUID,
+) -> Email:
+    """Load an email only after verifying its account belongs to this profile."""
+    if await get_profile_account(db, account_id) is None:
+        raise NotFoundError("Email not found.")
+    email = await db.scalar(select(Email).where(Email.id == email_id, Email.gmail_account_id == account_id))
+    if email is None:
+        raise NotFoundError("Email not found.")
+    return email
+
+
+async def _apply_remote_gmail_labels(
+    *,
+    account_id: uuid.UUID,
+    gmail_message_id: str,
+    add_labels: list[str] | None,
+    remove_labels: list[str] | None,
+    db: AsyncSession,
+) -> None:
+    if not await modify_remote_gmail_labels(
+        account_id=account_id,
+        gmail_message_id=gmail_message_id,
+        add_labels=add_labels,
+        remove_labels=remove_labels,
+        db=db,
+    ):
+        raise AppError(
+            "GMAIL_MODIFY_FAILED",
+            "Gmail did not confirm this change. The local mailbox was not updated.",
+            status_code=502,
+        )
 
 
 @router.get("/emails/unified", response_model=list[EmailListItem])
@@ -143,8 +177,11 @@ async def list_unified_emails(
         stmt = stmt.where(Email.ai_category == category.strip())
     if q and q.strip():
         import re
+
         from sqlalchemy import text
+
         from backend.app.db.session import is_postgres, is_sqlite
+
         clean_q = re.sub(r"[^\w\s]", "", q.strip())
         if clean_q:
             words = [w for w in clean_q.split() if w]
@@ -221,12 +258,38 @@ async def get_email_counts(
         if not account_ids:
             return EmailCountsResponse(total=0, unread=0, starred=0, urgent=0, action_required=0, reply_soon=0)
 
-    total = (await db.execute(select(func.count(Email.id)).where(Email.gmail_account_id.in_(account_ids)))).scalar() or 0
-    unread = (await db.execute(select(func.count(Email.id)).where(Email.gmail_account_id.in_(account_ids), Email.is_unread.is_(True)))).scalar() or 0
-    starred = (await db.execute(select(func.count(Email.id)).where(Email.gmail_account_id.in_(account_ids), Email.is_starred.is_(True)))).scalar() or 0
-    urgent = (await db.execute(select(func.count(Email.id)).where(Email.gmail_account_id.in_(account_ids), Email.is_urgent.is_(True)))).scalar() or 0
-    action_req = (await db.execute(select(func.count(Email.id)).where(Email.gmail_account_id.in_(account_ids), Email.is_action_required.is_(True)))).scalar() or 0
-    reply_soon = (await db.execute(select(func.count(Email.id)).where(Email.gmail_account_id.in_(account_ids), Email.needs_reply_soon.is_(True)))).scalar() or 0
+    total = (
+        await db.execute(select(func.count(Email.id)).where(Email.gmail_account_id.in_(account_ids)))
+    ).scalar() or 0
+    unread = (
+        await db.execute(
+            select(func.count(Email.id)).where(Email.gmail_account_id.in_(account_ids), Email.is_unread.is_(True))
+        )
+    ).scalar() or 0
+    starred = (
+        await db.execute(
+            select(func.count(Email.id)).where(Email.gmail_account_id.in_(account_ids), Email.is_starred.is_(True))
+        )
+    ).scalar() or 0
+    urgent = (
+        await db.execute(
+            select(func.count(Email.id)).where(Email.gmail_account_id.in_(account_ids), Email.is_urgent.is_(True))
+        )
+    ).scalar() or 0
+    action_req = (
+        await db.execute(
+            select(func.count(Email.id)).where(
+                Email.gmail_account_id.in_(account_ids), Email.is_action_required.is_(True)
+            )
+        )
+    ).scalar() or 0
+    reply_soon = (
+        await db.execute(
+            select(func.count(Email.id)).where(
+                Email.gmail_account_id.in_(account_ids), Email.needs_reply_soon.is_(True)
+            )
+        )
+    ).scalar() or 0
 
     return EmailCountsResponse(
         total=total,
@@ -295,11 +358,51 @@ async def list_email_categories(
             return "career_and_professional"
         if any(k in s for k in ("education", "academic", "course", "campus", "exam", "university", "learning")):
             return "education_and_academics"
-        if any(k in s for k in ("development", "devops", "cloud", "tech", "tool", "project", "code", "github", "bug", "software", "pipeline")):
+        if any(
+            k in s
+            for k in (
+                "development",
+                "devops",
+                "cloud",
+                "tech",
+                "tool",
+                "project",
+                "code",
+                "github",
+                "bug",
+                "software",
+                "pipeline",
+            )
+        ):
             return "development_and_projects"
-        if any(k in s for k in ("finance", "billing", "bank", "bill", "money", "pay", "tax", "invoice", "receipt")):
+        if any(
+            k in s
+            for k in (
+                "finance",
+                "billing",
+                "bank",
+                "bill",
+                "money",
+                "pay",
+                "tax",
+                "invoice",
+                "receipt",
+            )
+        ):
             return "finance_and_billing"
-        if any(k in s for k in ("commerce", "order", "shop", "deliver", "shipping", "cart", "store", "purchase")):
+        if any(
+            k in s
+            for k in (
+                "commerce",
+                "order",
+                "shop",
+                "deliver",
+                "shipping",
+                "cart",
+                "store",
+                "purchase",
+            )
+        ):
             return "commerce_and_orders"
         if any(k in s for k in ("security", "alert", "auth", "2fa", "login", "password", "system")):
             return "security_and_system"
@@ -307,9 +410,7 @@ async def list_email_categories(
             return s
         return "personal_and_social"
 
-    stats_map: dict[str, dict[str, int]] = {
-        k: {"total": 0, "unread": 0, "urgent": 0} for k in CATEGORY_METADATA
-    }
+    stats_map: dict[str, dict[str, int]] = {k: {"total": 0, "unread": 0, "urgent": 0} for k in CATEGORY_METADATA}
 
     for cat_slug, total, unread, urgent in rows:
         if not cat_slug:
@@ -343,30 +444,25 @@ async def toggle_star_status(
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
     """Toggles email starred state locally and syncs label to Gmail API."""
-    email = await db.scalar(
-        select(Email).where(Email.id == email_id, Email.gmail_account_id == account_id)
-    )
-    if not email:
-        raise NotFoundError("Email not found.")
+    email = await _get_owned_email(db, account_id, email_id)
 
     new_state = not email.is_starred
-    email.is_starred = new_state
     labels = list(email.provider_labels or [])
     if new_state and "STARRED" not in labels:
         labels.append("STARRED")
     elif not new_state and "STARRED" in labels:
         labels.remove("STARRED")
-    email.provider_labels = labels
-    await db.commit()
 
-    # Sync to live Gmail
-    await modify_remote_gmail_labels(
+    await _apply_remote_gmail_labels(
         account_id=account_id,
         gmail_message_id=email.gmail_message_id,
         add_labels=["STARRED"] if new_state else None,
         remove_labels=["STARRED"] if not new_state else None,
         db=db,
     )
+    email.is_starred = new_state
+    email.provider_labels = labels
+    await db.commit()
     return {"status": "ok", "email_id": str(email_id), "is_starred": new_state}
 
 
@@ -377,30 +473,24 @@ async def toggle_read_status(
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
     """Toggles email read/unread state locally and syncs to Gmail API."""
-    email = await db.scalar(
-        select(Email).where(Email.id == email_id, Email.gmail_account_id == account_id)
-    )
-    if not email:
-        raise NotFoundError("Email not found.")
+    email = await _get_owned_email(db, account_id, email_id)
 
     new_unread = not email.is_unread
-    email.is_unread = new_unread
     labels = list(email.provider_labels or [])
     if new_unread and "UNREAD" not in labels:
         labels.append("UNREAD")
     elif not new_unread and "UNREAD" in labels:
         labels.remove("UNREAD")
-    email.provider_labels = labels
-    await db.commit()
-
-    # Sync to live Gmail
-    await modify_remote_gmail_labels(
+    await _apply_remote_gmail_labels(
         account_id=account_id,
         gmail_message_id=email.gmail_message_id,
         add_labels=["UNREAD"] if new_unread else None,
         remove_labels=["UNREAD"] if not new_unread else None,
         db=db,
     )
+    email.is_unread = new_unread
+    email.provider_labels = labels
+    await db.commit()
     return {"status": "ok", "email_id": str(email_id), "is_unread": new_unread}
 
 
@@ -411,24 +501,19 @@ async def archive_email(
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
     """Archives an email by removing it from the INBOX."""
-    email = await db.scalar(
-        select(Email).where(Email.id == email_id, Email.gmail_account_id == account_id)
-    )
-    if not email:
-        raise NotFoundError("Email not found.")
+    email = await _get_owned_email(db, account_id, email_id)
 
     labels = list(email.provider_labels or [])
     if "INBOX" in labels:
         labels.remove("INBOX")
-    email.provider_labels = labels
-    await db.commit()
-
-    await modify_remote_gmail_labels(
+    await _apply_remote_gmail_labels(
         account_id=account_id,
         gmail_message_id=email.gmail_message_id,
         remove_labels=["INBOX"],
         db=db,
     )
+    email.provider_labels = labels
+    await db.commit()
     return {"status": "ok", "email_id": str(email_id), "archived": True}
 
 
@@ -439,27 +524,22 @@ async def trash_email(
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
     """Moves an email to trash."""
-    email = await db.scalar(
-        select(Email).where(Email.id == email_id, Email.gmail_account_id == account_id)
-    )
-    if not email:
-        raise NotFoundError("Email not found.")
+    email = await _get_owned_email(db, account_id, email_id)
 
     labels = list(email.provider_labels or [])
     if "TRASH" not in labels:
         labels.append("TRASH")
     if "INBOX" in labels:
         labels.remove("INBOX")
-    email.provider_labels = labels
-    await db.commit()
-
-    await modify_remote_gmail_labels(
+    await _apply_remote_gmail_labels(
         account_id=account_id,
         gmail_message_id=email.gmail_message_id,
         add_labels=["TRASH"],
         remove_labels=["INBOX"],
         db=db,
     )
+    email.provider_labels = labels
+    await db.commit()
     return {"status": "ok", "email_id": str(email_id), "trashed": True}
 
 
@@ -470,11 +550,7 @@ async def get_email_ai_summary(
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
     """Generates on-demand smart summary and suggested reply options."""
-    email = await db.scalar(
-        select(Email).where(Email.id == email_id, Email.gmail_account_id == account_id)
-    )
-    if not email:
-        raise NotFoundError("Email not found.")
+    email = await _get_owned_email(db, account_id, email_id)
 
     # Generate or return cached analysis
     analysis = await EmailIntelligenceService.analyze_email(
@@ -679,6 +755,30 @@ async def get_thread(
     )
 
 
+class LiveRenderResponse(BaseModel):
+    email_id: str
+    html_content: str
+    images_loaded: int
+    images_total: int
+    source: str
+
+
+@router.get("/emails/{email_id}/live-render", response_model=LiveRenderResponse)
+async def get_live_email_render(
+    email_id: uuid.UUID,
+    response: Response,
+    account_id: uuid.UUID = Query(..., description="Required Gmail account ID boundary"),
+    db: AsyncSession = Depends(get_db),
+) -> LiveRenderResponse:
+    """Renders original email HTML with in-memory images without storing image data to disk or DB."""
+    from backend.app.services.gmail.live_render import render_live_email_html
+
+    email = await _get_owned_email(db, account_id, email_id)
+    rendered = await render_live_email_html(db=db, account_id=account_id, email=email)
+    response.headers["Cache-Control"] = "no-store"
+    return LiveRenderResponse(**rendered)
+
+
 @router.get("/emails/{email_id}/attachments/{attachment_id}/download")
 async def download_email_attachment(
     email_id: uuid.UUID,
@@ -688,15 +788,14 @@ async def download_email_attachment(
 ):
     """Downloads or streams attachment binary from disk or Gmail API with automatic caching."""
     from fastapi.responses import Response
+
     from backend.app.models.email import EmailAttachment
     from backend.app.services.gmail.attachment_cache import fetch_and_cache_attachment
 
     if await get_profile_account(db, account_id) is None:
         raise NotFoundError("Account not found.")
 
-    email = await db.scalar(
-        select(Email).where(Email.id == email_id, Email.gmail_account_id == account_id)
-    )
+    email = await db.scalar(select(Email).where(Email.id == email_id, Email.gmail_account_id == account_id))
     if not email:
         raise NotFoundError("Email not found.")
 
@@ -743,24 +842,25 @@ async def get_email_calendar_event(
 ) -> CalendarEventResponse:
     """Extracts or derives a calendar commitment from an email for Google Calendar and iCal sync."""
     import urllib.parse
-    from datetime import datetime, timedelta, UTC
+    from datetime import UTC, datetime, timedelta
+
     from backend.app.models.tasks import ActionItem
 
     if await get_profile_account(db, account_id) is None:
         raise NotFoundError("Account not found.")
 
-    email = await db.scalar(
-        select(Email).where(Email.id == email_id, Email.gmail_account_id == account_id)
-    )
+    email = await db.scalar(select(Email).where(Email.id == email_id, Email.gmail_account_id == account_id))
     if not email:
         raise NotFoundError("Email not found.")
 
     # Check for linked task with explicit due date
     linked_task = await db.scalar(
-        select(ActionItem).where(
+        select(ActionItem)
+        .where(
             ActionItem.source_email_id == email_id,
             ActionItem.due_at.is_not(None),
-        ).order_by(ActionItem.created_at.desc())
+        )
+        .order_by(ActionItem.created_at.desc())
     )
 
     now = datetime.now(UTC)
@@ -808,25 +908,26 @@ async def download_email_calendar_ics(
     email_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
 ) -> Response:
-    """Generates an RFC-5545 compliant .ics calendar event file for Apple Calendar / Outlook / Thunderbird."""
+    """Generate an RFC-5545 calendar file for Apple Calendar, Outlook, or Thunderbird."""
     import re
-    from datetime import datetime, timedelta, UTC
+    from datetime import UTC, datetime, timedelta
+
     from backend.app.models.tasks import ActionItem
 
     if await get_profile_account(db, account_id) is None:
         raise NotFoundError("Account not found.")
 
-    email = await db.scalar(
-        select(Email).where(Email.id == email_id, Email.gmail_account_id == account_id)
-    )
+    email = await db.scalar(select(Email).where(Email.id == email_id, Email.gmail_account_id == account_id))
     if not email:
         raise NotFoundError("Email not found.")
 
     linked_task = await db.scalar(
-        select(ActionItem).where(
+        select(ActionItem)
+        .where(
             ActionItem.source_email_id == email_id,
             ActionItem.due_at.is_not(None),
-        ).order_by(ActionItem.created_at.desc())
+        )
+        .order_by(ActionItem.created_at.desc())
     )
 
     now = datetime.now(UTC)

@@ -14,6 +14,7 @@ import asyncio
 import uuid
 from datetime import UTC, datetime
 
+import psutil
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -22,9 +23,9 @@ from backend.app.core.config import settings
 from backend.app.db.session import async_session_maker
 from backend.app.models.ai import EmailEmbedding
 from backend.app.models.email import Email
-from backend.app.models.tasks import ActionItem
 from backend.app.observability.logging import get_logger
 from backend.app.services.ai.email_intelligence import EmailIntelligenceService
+from backend.app.services.ai.model_assignments import get_assigned_model
 from backend.app.services.ai.ollama_adapter import OllamaService
 from backend.app.services.tasks.extractor import TaskExtractionService
 
@@ -54,7 +55,7 @@ async def start_enrichment_worker() -> None:
     _worker_task = asyncio.create_task(_worker_loop(), name="zeny-ai-enrichment-worker")
     logger.info("ai_enrichment_worker_started")
 
-    # Schedule initial backfill of up to 50 un-enriched emails from database
+    # Keep first-run background work small so startup does not compete with the user.
     asyncio.create_task(_backfill_unprocessed_emails())
 
 
@@ -73,14 +74,12 @@ async def stop_enrichment_worker() -> None:
 
 async def _backfill_unprocessed_emails() -> None:
     """Finds emails missing AI enrichment and queues them up."""
+    await asyncio.sleep(8.0)
+    if not _is_running:
+        return
     try:
         async with async_session_maker() as session:
-            stmt = (
-                select(Email.id)
-                .where(Email.ai_enriched_at.is_(None))
-                .order_by(Email.internal_date.desc())
-                .limit(50)
-            )
+            stmt = select(Email.id).where(Email.ai_enriched_at.is_(None)).order_by(Email.internal_date.desc()).limit(5)
             res = await session.execute(stmt)
             for (email_id,) in res.all():
                 enqueue_email_for_enrichment(email_id)
@@ -88,31 +87,53 @@ async def _backfill_unprocessed_emails() -> None:
         logger.warning("ai_enrichment_backfill_failed", error=str(e))
 
 
+async def _wait_for_interactive_idle() -> None:
+    """Yields background enrichment while interactive AI calls or Ollama inference run."""
+    waited = 0
+    while _is_running and waited < 60 and (OllamaService.has_interactive_waiters() or OllamaService.is_busy()):
+        await asyncio.sleep(1.0)
+        waited += 1
+
+
 async def _worker_loop() -> None:
     """Continuous low-priority background worker processing micro-batches."""
     while _is_running:
         try:
-            # Wait for at least one item, then collect a small micro-batch (max 3)
+            # Run one message at a time to limit local AI and disk pressure.
             email_id = await _enrichment_queue.get()
             batch = [email_id]
-            while len(batch) < 3 and not _enrichment_queue.empty():
-                try:
-                    batch.append(_enrichment_queue.get_nowait())
-                except asyncio.QueueEmpty:
-                    break
 
+            await _wait_for_laptop_headroom()
+            await _wait_for_interactive_idle()
             await _process_batch(batch)
+            await asyncio.sleep(2.0)
 
             for _ in batch:
                 _enrichment_queue.task_done()
 
-            # Slight yield to avoid monopolizing single-threaded event loop
-            await asyncio.sleep(0.2)
+            # Give the laptop time to recover between local AI requests.
+            await asyncio.sleep(2.0)
         except asyncio.CancelledError:
             break
         except Exception as err:
             logger.error("ai_enrichment_worker_loop_error", error=str(err))
             await asyncio.sleep(2.0)
+
+
+async def _wait_for_laptop_headroom() -> None:
+    """Pause background AI while Windows is under heavy CPU or memory pressure."""
+    while _is_running:
+        cpu_percent, memory_percent = await asyncio.to_thread(
+            lambda: (psutil.cpu_percent(interval=0.5), psutil.virtual_memory().percent)
+        )
+        if cpu_percent < 75 and memory_percent < 88:
+            return
+        logger.debug(
+            "ai_enrichment_waiting_for_laptop",
+            cpu_percent=cpu_percent,
+            memory_percent=memory_percent,
+        )
+        await asyncio.sleep(5.0)
 
 
 async def _process_batch(
@@ -124,11 +145,7 @@ async def _process_batch(
         return
 
     async def _execute_enrichment(session: AsyncSession) -> None:
-        stmt = (
-            select(Email)
-            .where(Email.id.in_(email_ids))
-            .options(selectinload(Email.recipients))
-        )
+        stmt = select(Email).where(Email.id.in_(email_ids)).options(selectinload(Email.recipients))
         res = await session.execute(stmt)
         emails = res.scalars().all()
         if not emails:
@@ -136,11 +153,10 @@ async def _process_batch(
 
         # Check if local Ollama or cloud Gemini is reachable
         ollama_ready = await OllamaService.check_reachability(settings.ollama_base_url)
-        cloud_ready = (
-            settings.ai_privacy_mode == "cloud_allowed"
-            and bool(settings.gemini_api_key)
-            and not EmailIntelligenceService.is_cloud_rate_limited()
-        )
+        # Background enrichment must never send mailbox content to a cloud
+        # provider. Cloud models are used only by requests that explicitly
+        # select an online model in the desktop app.
+        cloud_ready = False
 
         for email in emails:
             use_cloud = cloud_ready and not EmailIntelligenceService.is_cloud_rate_limited()
@@ -160,6 +176,7 @@ async def _process_batch(
                 snippet=email.snippet,
                 body_text=email.body_text,
                 prefer_cloud=use_cloud,
+                priority=False,
             )
 
             # Defensive sanitization before writing to SQLite/PostgreSQL
@@ -185,15 +202,21 @@ async def _process_batch(
             email.ai_enriched_at = datetime.now(UTC)
             email.ai_confidence = 0.92 if (ollama_ready or cloud_ready) else 0.65
 
-            # 2. Vector Embedding Generation if Ollama is online (targeted to unread or priority emails to prevent CPU pinning)
-            if ollama_ready and (email.is_unread or email.is_urgent or email.needs_reply_soon):
+            # 2. Embed unread or priority emails to limit local CPU use.
+            if (
+                ollama_ready
+                and not OllamaService.has_interactive_waiters()
+                and not OllamaService.is_busy()
+                and (email.is_unread or email.is_urgent or email.needs_reply_soon)
+            ):
                 try:
                     embed_text = f"{email.subject or ''}\n{email.snippet or (email.body_text or '')[:400]}"
                     if embed_text.strip():
                         vec = await OllamaService.generate_embedding(
                             text=embed_text.strip(),
-                            model=settings.ollama_embedding_model,
+                            model=get_assigned_model("embedding_model"),
                             base_url=settings.ollama_base_url,
+                            skip_if_busy=True,
                         )
                         if vec:
                             # Upsert embedding
@@ -208,7 +231,7 @@ async def _process_batch(
                                     EmailEmbedding(
                                         gmail_account_id=email.gmail_account_id,
                                         email_id=email.id,
-                                        model_id=settings.ollama_embedding_model,
+                                        model_id=get_assigned_model("embedding_model"),
                                         dimensions=len(vec),
                                         embedding_data=vec,
                                         content_hash=email.content_hash or "v1",
@@ -222,9 +245,8 @@ async def _process_batch(
                 try:
                     from backend.app.models.account import GmailAccount
                     from backend.app.models.tasks import ActionItem
-                    acc = await session.scalar(
-                        select(GmailAccount).where(GmailAccount.id == email.gmail_account_id)
-                    )
+
+                    acc = await session.scalar(select(GmailAccount).where(GmailAccount.id == email.gmail_account_id))
                     if acc and acc.user_id:
                         proposals = TaskExtractionService.extract_from_email(email)
                         for proposal in proposals:
@@ -265,4 +287,3 @@ async def _process_batch(
                 await db_session.rollback()
             except Exception:
                 pass
-

@@ -1,5 +1,5 @@
-import React, { useState, useRef, useEffect } from "react";
-import { Code, Eye, Shield } from "lucide-react";
+import React, { useState, useRef, useEffect, useCallback } from "react";
+import { Code, Eye, Image as ImageIcon, Loader2, Shield } from "lucide-react";
 
 export interface SafeHtmlViewerProps {
   htmlContent?: string | null;
@@ -7,6 +7,9 @@ export interface SafeHtmlViewerProps {
   className?: string;
   defaultMode?: "formatted" | "plain";
   hideToolbar?: boolean;
+  autoLoadRemoteImages?: boolean;
+  isLoadingLiveView?: boolean;
+  liveImagesLoaded?: number;
 }
 
 /**
@@ -27,15 +30,22 @@ export const SafeHtmlViewer: React.FC<SafeHtmlViewerProps> = ({
   className = "",
   defaultMode = "plain",
   hideToolbar = false,
+  autoLoadRemoteImages = false,
+  isLoadingLiveView = false,
+  liveImagesLoaded = 0,
 }) => {
   const cleanedHtml = cleanLeakedCss(htmlContent || "");
   const cleanedText = cleanLeakedCss(plainText || "");
   const hasHtml = Boolean(cleanedHtml && cleanedHtml.trim().length > 0);
   const hasRemoteImages = Boolean(hasHtml && /<img[^>]+src=["']https?:\/\//i.test(cleanedHtml));
   const [viewMode, setViewMode] = useState<"formatted" | "plain">(defaultMode);
-  const [allowRemoteImages, setAllowRemoteImages] = useState<boolean>(false);
-  const [iframeHeight, setIframeHeight] = useState<number>(300);
+  const [allowRemoteImages, setAllowRemoteImages] = useState<boolean>(autoLoadRemoteImages);
+  const [iframeHeight, setIframeHeight] = useState<number>(320);
   const iframeRef = useRef<HTMLIFrameElement>(null);
+
+  useEffect(() => {
+    setAllowRemoteImages(autoLoadRemoteImages);
+  }, [autoLoadRemoteImages]);
 
   const fallbackText = cleanedText || cleanedHtml || "No message content available.";
 
@@ -53,34 +63,37 @@ export const SafeHtmlViewer: React.FC<SafeHtmlViewerProps> = ({
   <base target="_blank" rel="noopener noreferrer">
   <style>
     *, *::before, *::after { box-sizing: border-box; }
-    body {
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: #FFFFFF;
+      color: #1F2328;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
       font-size: 14px;
-      line-height: 1.6;
-      color: #1F1F1F;
-      margin: 0;
-      padding: 16px;
+      line-height: 1.65;
       word-wrap: break-word;
-      overflow-wrap: break-word;
-      background: #FFFFFF;
+      overflow-wrap: anywhere;
     }
-    img { max-width: 100%; height: auto; }
+    body {
+      padding: 20px 24px;
+    }
+    img { max-width: 100%; height: auto; border-radius: 4px; }
     a { color: #2563eb; text-decoration: underline; }
     blockquote {
-      margin: 8px 0;
-      padding-left: 12px;
-      border-left: 3px solid #DADCE0;
-      color: #5F6368;
+      margin: 10px 0;
+      padding-left: 14px;
+      border-left: 3px solid #D0D7DE;
+      color: #57606A;
     }
     pre, code {
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
       font-size: 13px;
-      background: #F8FAFD;
-      padding: 2px 4px;
+      background: #F6F8FA;
+      padding: 2px 5px;
       border-radius: 4px;
     }
-    table { border-collapse: collapse; max-width: 100%; }
-    th, td { padding: 6px 10px; border: 1px solid #E0E2EC; }
+    table { border-collapse: collapse; max-width: 100% !important; }
+    td, th { overflow-wrap: anywhere; }
   </style>
 </head>
 <body>
@@ -89,24 +102,44 @@ export const SafeHtmlViewer: React.FC<SafeHtmlViewerProps> = ({
 </html>`
     : "";
 
-  const handleIframeLoad = () => {
+  const measureIframeHeight = useCallback(() => {
     try {
       const doc = iframeRef.current?.contentDocument;
       if (doc?.body) {
-        const height = Math.max(doc.body.scrollHeight + 32, 250);
-        setIframeHeight((prev) => (Math.abs(prev - height) > 5 ? height : prev));
+        const measured = Math.max(doc.body.scrollHeight, doc.documentElement?.scrollHeight || 0);
+        const height = Math.max(measured + 24, 240);
+        setIframeHeight((prev) => (Math.abs(prev - height) > 4 ? height : prev));
       }
     } catch {
       // Sandboxed access caught safely
+    }
+  }, []);
+
+  const handleIframeLoad = () => {
+    measureIframeHeight();
+    try {
+      const doc = iframeRef.current?.contentDocument;
+      if (doc) {
+        doc.querySelectorAll("img").forEach((img) => {
+          if (!img.complete) {
+            img.addEventListener("load", measureIframeHeight, { once: true });
+            img.addEventListener("error", measureIframeHeight, { once: true });
+          }
+        });
+      }
+    } catch {
+      // Ignore cross-origin errors
     }
   };
 
   useEffect(() => {
     if (viewMode === "formatted") {
-      const timer = setTimeout(handleIframeLoad, 50);
+      const timer = setTimeout(measureIframeHeight, 60);
       return () => clearTimeout(timer);
     }
-  }, [srcDoc, viewMode]);
+  }, [srcDoc, viewMode, measureIframeHeight]);
+
+  const showLiveStatus = isLoadingLiveView || (liveImagesLoaded > 0 && viewMode === "formatted");
 
   return (
     <div className={`flex flex-col ${className}`}>
@@ -122,7 +155,7 @@ export const SafeHtmlViewer: React.FC<SafeHtmlViewerProps> = ({
                   ? "bg-card text-primary shadow-2xs font-semibold"
                   : "text-muted-foreground hover:text-foreground"
               }`}
-              title="View formatted HTML message inside sandboxed frame"
+              title="View formatted message"
             >
               <Eye className="w-3.5 h-3.5" />
               <span>Formatted</span>
@@ -135,12 +168,31 @@ export const SafeHtmlViewer: React.FC<SafeHtmlViewerProps> = ({
                   ? "bg-card text-primary shadow-2xs font-semibold"
                   : "text-muted-foreground hover:text-foreground"
               }`}
-              title="View safe plain text only"
+              title="View plain text"
             >
               <Code className="w-3.5 h-3.5" />
               <span>Plain Text</span>
             </button>
           </div>
+        </div>
+      )}
+
+      {showLiveStatus && (
+        <div className="flex items-center gap-2 text-[11px] text-muted-foreground mb-2.5">
+          {isLoadingLiveView ? (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-muted/60 border border-border">
+              <Loader2 className="w-3 h-3 animate-spin text-primary" />
+              <span>Loading images in memory…</span>
+            </span>
+          ) : (
+            <span
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20"
+              title="Displayed temporarily in memory without storing image files on disk"
+            >
+              <ImageIcon className="w-3 h-3" />
+              <span>{liveImagesLoaded} image{liveImagesLoaded === 1 ? "" : "s"} loaded (not stored)</span>
+            </span>
+          )}
         </div>
       )}
 
@@ -156,7 +208,7 @@ export const SafeHtmlViewer: React.FC<SafeHtmlViewerProps> = ({
           <button
             type="button"
             onClick={() => setAllowRemoteImages(!allowRemoteImages)}
-            className="text-xs font-semibold text-primary hover:underline focus:outline-hidden"
+            className="text-xs font-semibold text-primary hover:underline focus:outline-hidden cursor-pointer"
             data-testid="toggle-remote-images"
           >
             {allowRemoteImages ? "Block images" : "Load images"}
@@ -166,16 +218,18 @@ export const SafeHtmlViewer: React.FC<SafeHtmlViewerProps> = ({
 
       {/* Render View: Original HTML message in formatted mode, otherwise literal plain text */}
       {viewMode === "formatted" && hasHtml ? (
-        <iframe
-          ref={iframeRef}
-          srcDoc={srcDoc}
-          title="Email Message Content"
-          sandbox="allow-same-origin"
-          onLoad={handleIframeLoad}
-          className="w-full border-0 rounded-xl transition-all shadow-2xs bg-white"
-          style={{ height: `${iframeHeight}px`, minHeight: "250px" }}
-          data-testid="safe-email-iframe"
-        />
+        <div className="rounded-2xl border border-border/80 bg-white shadow-xs overflow-hidden">
+          <iframe
+            ref={iframeRef}
+            srcDoc={srcDoc}
+            title="Message content"
+            sandbox="allow-same-origin"
+            onLoad={handleIframeLoad}
+            className="w-full border-0 bg-white block"
+            style={{ height: `${iframeHeight}px`, minHeight: "240px" }}
+            data-testid="safe-email-iframe"
+          />
+        </div>
       ) : (
         <div
           className="whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground/90 p-4 font-sans bg-card rounded-xl border border-border/50"

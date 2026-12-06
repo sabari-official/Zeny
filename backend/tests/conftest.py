@@ -1,6 +1,6 @@
 import tempfile
-from pathlib import Path
 from collections.abc import AsyncGenerator
+from pathlib import Path
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -55,6 +55,7 @@ async def db_session() -> AsyncGenerator[AsyncSession, None]:
 @pytest.fixture
 async def client(db_session: AsyncSession) -> AsyncGenerator[AsyncClient, None]:
     """Provides an authenticated test client bound to the test database session."""
+
     async def _override_get_db() -> AsyncGenerator[AsyncSession, None]:
         yield db_session
 

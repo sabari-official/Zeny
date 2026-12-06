@@ -5,7 +5,7 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.config import settings
-from backend.app.models.account import AppUser, GmailAccount, LocalProfile
+from backend.app.models.account import AppUser, GmailAccount, LocalProfile, OAuthCredential
 from backend.app.models.email import Email, EmailThread
 from backend.app.services.gmail.outbound import AIDraftAssistant
 
@@ -42,7 +42,7 @@ async def test_send_email_endpoint_requires_explicit_confirmation(
     client: AsyncClient,
     auth_headers: dict[str, str],
 ) -> None:
-    """Unconfirmed sends must always be rejected."""
+    """A caller-controlled boolean cannot authorize a send."""
     response = await client.post(
         "/api/v1/compose/send",
         json={
@@ -50,12 +50,12 @@ async def test_send_email_endpoint_requires_explicit_confirmation(
             "to": "partner@example.com",
             "subject": "Hello",
             "body": "Message content",
-            "confirmed": False,
+            "confirmed": True,
         },
         headers=auth_headers,
     )
-    assert response.status_code == 400
-    assert response.json()["error"]["code"] == "POLICY_VIOLATION"
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "INVALID_ARGUMENT"
 
 
 @pytest.mark.asyncio
@@ -72,10 +72,128 @@ async def test_send_email_rejects_missing_account(
             "subject": "Hello",
             "body": "Message content",
             "confirmed": True,
+            "approval_id": "00000000-0000-0000-0000-000000000002",
         },
         headers=auth_headers,
     )
     assert response.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_send_requires_exact_one_time_approval(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user = AppUser(email="approved_sender@example.test")
+    db_session.add(user)
+    await db_session.flush()
+    account = GmailAccount(
+        user_id=user.id,
+        profile_id=settings.local_profile_id,
+        email_address="approved_sender@example.test",
+        status="active",
+        granted_scopes=["https://www.googleapis.com/auth/gmail.send"],
+    )
+    db_session.add(account)
+    await db_session.flush()
+    db_session.add(OAuthCredential(gmail_account_id=account.id, encrypted_refresh_token="encrypted-token"))
+    await db_session.commit()
+
+    sent_messages: list[dict[str, object]] = []
+
+    async def mock_send(**kwargs: object) -> str:
+        sent_messages.append(kwargs)
+        return "gmail-message-id"
+
+    monkeypatch.setattr("backend.app.api.v1.compose.send_live_gmail_message", mock_send)
+    message = {
+        "account_id": str(account.id),
+        "to": "Client <CLIENT@example.test>",
+        "subject": "  Project update  ",
+        "body": "Exact approved body",
+    }
+    staged = await client.post("/api/v1/compose/send/approval", headers=auth_headers, json=message)
+    assert staged.status_code == 201
+    approval_id = staged.json()["id"]
+
+    tampered_confirmation = {**message, "body": "Changed after review"}
+    tampered = await client.post(
+        f"/api/v1/compose/send/approval/{approval_id}/confirm",
+        headers=auth_headers,
+        json=tampered_confirmation,
+    )
+    assert tampered.status_code == 400
+    assert tampered.json()["error"]["code"] == "PAYLOAD_HASH_MISMATCH"
+
+    confirmed = await client.post(
+        f"/api/v1/compose/send/approval/{approval_id}/confirm",
+        headers=auth_headers,
+        json=message,
+    )
+    assert confirmed.status_code == 200
+
+    tampered_send = await client.post(
+        "/api/v1/compose/send",
+        headers=auth_headers,
+        json={**message, "approval_id": approval_id, "subject": "Different subject"},
+    )
+    assert tampered_send.status_code == 400
+    assert tampered_send.json()["error"]["code"] == "PAYLOAD_HASH_MISMATCH"
+    assert sent_messages == []
+
+    sent = await client.post(
+        "/api/v1/compose/send",
+        headers=auth_headers,
+        json={**message, "approval_id": approval_id},
+    )
+    assert sent.status_code == 200
+    assert sent.json()["gmail_message_id"] == "gmail-message-id"
+    assert len(sent_messages) == 1
+    assert sent_messages[0]["to"] == "Client <client@example.test>"
+
+    replay = await client.post(
+        "/api/v1/compose/send",
+        headers=auth_headers,
+        json={**message, "approval_id": approval_id},
+    )
+    assert replay.status_code == 409
+    assert len(sent_messages) == 1
+
+
+@pytest.mark.asyncio
+async def test_ai_draft_provider_failure_is_visible(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from backend.app.core.errors import AppError
+    from backend.app.services.ai.model_router import ModelRouter
+
+    async def fail_generation(**kwargs: object) -> str:
+        raise TimeoutError("provider details must not reach the user")
+
+    monkeypatch.setattr(ModelRouter, "route_chat_query", fail_generation)
+    with pytest.raises(AppError) as exc_info:
+        await AIDraftAssistant.generate_draft_response("Write a reply")
+
+    assert exc_info.value.code == "AI_DRAFT_FAILED"
+    assert exc_info.value.status_code == 503
+    assert "provider details" not in exc_info.value.message
+
+
+@pytest.mark.asyncio
+async def test_ai_draft_rejects_malformed_model_output(monkeypatch: pytest.MonkeyPatch) -> None:
+    from backend.app.core.errors import AppError
+    from backend.app.services.ai.model_router import ModelRouter
+
+    async def malformed_output(**kwargs: object) -> str:
+        return "Subject:"
+
+    monkeypatch.setattr(ModelRouter, "route_chat_query", malformed_output)
+    with pytest.raises(AppError) as exc_info:
+        await AIDraftAssistant.generate_draft_response("Write a reply")
+
+    assert exc_info.value.code == "AI_DRAFT_INVALID_RESPONSE"
 
 
 @pytest.mark.asyncio
@@ -151,6 +269,7 @@ async def test_ai_draft_routes_to_gemini_when_cloud_allowed(
     captured_model = None
 
     try:
+
         async def mock_draft(**kwargs: object) -> dict[str, str]:
             nonlocal captured_model
             captured_model = kwargs.get("model")
@@ -199,6 +318,6 @@ async def test_ai_draft_blocks_cloud_when_local_only(
         )
         assert res.status_code == 400
         assert res.json()["error"]["code"] == "POLICY_VIOLATION"
-        assert "local_only" in res.json()["error"]["message"]
+        assert "local-only" in res.json()["error"]["message"]
     finally:
         settings.ai_privacy_mode = orig_mode

@@ -9,17 +9,17 @@ Evaluates:
 5. Local-only policy gating against cloud leakage.
 """
 
-from datetime import UTC, datetime, timedelta
 import json
 import uuid
+from datetime import UTC, datetime, timedelta
+
 import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.core.config import settings
 from backend.app.models.account import AppUser, GmailAccount
 from backend.app.models.email import Email, EmailThread
-from backend.app.services.assistant.engine import AssistantEngine, build_evidence_context
+from backend.app.services.assistant.engine import build_evidence_context
 from backend.app.services.retrieval.hybrid_search import (
     HybridRetrievalService,
     SearchResultItem,
@@ -276,4 +276,3 @@ async def test_rag_prompt_injection_containment_in_evidence() -> None:
     for idx, parsed_item in enumerate(parsed):
         assert parsed_item["excerpt"] == hostile_instructions[idx]
         assert "email_id" in parsed_item
-

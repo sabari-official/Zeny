@@ -29,15 +29,11 @@ class EmailEmbedding(Base):
     gmail_account_id: Mapped[uuid.UUID] = mapped_column(
         UniversalUUID, ForeignKey("gmail_accounts.id", ondelete="CASCADE"), index=True
     )
-    email_id: Mapped[uuid.UUID] = mapped_column(
-        UniversalUUID, ForeignKey("emails.id", ondelete="CASCADE"), index=True
-    )
+    email_id: Mapped[uuid.UUID] = mapped_column(UniversalUUID, ForeignKey("emails.id", ondelete="CASCADE"), index=True)
     model_id: Mapped[str] = mapped_column(String(100))
     model_version: Mapped[str] = mapped_column(String(50), default="v1")
     dimensions: Mapped[int] = mapped_column(Integer, default=768)
-    embedding_data: Mapped[list[float]] = mapped_column(
-        JSON().with_variant(vector_type, "postgresql")
-    )
+    embedding_data: Mapped[list[float]] = mapped_column(JSON().with_variant(vector_type, "postgresql"))
     content_hash: Mapped[str] = mapped_column(String(64))
 
 
@@ -79,14 +75,10 @@ class AssistantMessage(Base):
     role: Mapped[str] = mapped_column(String(20))  # user, assistant, system
     content: Mapped[str] = mapped_column(Text)
     model_identifier: Mapped[str | None] = mapped_column(String(100), nullable=True)
-    source_refs: Mapped[list[dict[str, Any]]] = mapped_column(
-        JSON().with_variant(JSONB, "postgresql"), default=list
-    )
+    source_refs: Mapped[list[dict[str, Any]]] = mapped_column(JSON().with_variant(JSONB, "postgresql"), default=list)
 
     # Relationships
-    conversation: Mapped[AssistantConversation] = relationship(
-        "AssistantConversation", back_populates="messages"
-    )
+    conversation: Mapped[AssistantConversation] = relationship("AssistantConversation", back_populates="messages")
 
 
 class ModelRun(Base):
@@ -111,6 +103,4 @@ class ModelRun(Base):
     privacy_mode: Mapped[str] = mapped_column(String(50))  # local_only, cloud_allowed
     latency_ms: Mapped[int] = mapped_column(Integer, default=0)
     validation_status: Mapped[str] = mapped_column(String(50), default="valid")
-    safe_metadata: Mapped[dict[str, Any]] = mapped_column(
-        JSON().with_variant(JSONB, "postgresql"), default=dict
-    )
+    safe_metadata: Mapped[dict[str, Any]] = mapped_column(JSON().with_variant(JSONB, "postgresql"), default=dict)

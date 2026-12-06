@@ -1,5 +1,9 @@
-import { render, screen, fireEvent } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const { secureFetchMock } = vi.hoisted(() => ({ secureFetchMock: vi.fn() }));
+vi.mock("../../services/apiClient", () => ({ secureFetch: secureFetchMock }));
+
 import { ComposeModal } from "./ComposeModal";
 import { AccountItem } from "../../types";
 
@@ -9,6 +13,7 @@ const mockAccounts: AccountItem[] = [
     email_address: "user@example.com",
     status: "active",
     color: "#0B57D0",
+    granted_scopes: ["https://www.googleapis.com/auth/gmail.send"],
   },
   {
     id: "acc-2",
@@ -19,6 +24,8 @@ const mockAccounts: AccountItem[] = [
 ];
 
 describe("ComposeModal", () => {
+  beforeEach(() => secureFetchMock.mockReset());
+
   it("renders when open and displays recipient and subject fields", () => {
     render(
       <ComposeModal
@@ -47,7 +54,15 @@ describe("ComposeModal", () => {
     expect(container.firstChild).toBeNull();
   });
 
-  it("requires explicit user confirmation before sending", () => {
+  it("stages, confirms, and sends the exact reviewed message", async () => {
+    secureFetchMock
+      .mockResolvedValueOnce({ ok: true, status: 201, data: { id: "approval-1" } })
+      .mockResolvedValueOnce({ ok: true, status: 200, data: { id: "approval-1" } })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        data: { status: "sent", gmail_message_id: "gmail-message-1", recipient: "test@example.com" },
+      });
     render(
       <ComposeModal
         isOpen={true}
@@ -63,8 +78,25 @@ describe("ComposeModal", () => {
     fireEvent.click(sendBtn);
 
     // Confirmation barrier must appear
-    expect(screen.getByText("Send to test@example.com?")).toBeTruthy();
-    expect(screen.getByRole("button", { name: /Confirm & Send/i })).toBeTruthy();
+    expect(await screen.findByText("Review and send the exact message below.")).toBeTruthy();
+    expect(secureFetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/compose/send/approval",
+      expect.objectContaining({ method: "POST" })
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Confirm & Send/i }));
+
+    await waitFor(() => expect(secureFetchMock).toHaveBeenCalledTimes(3));
+    expect(secureFetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/compose/send/approval/approval-1/confirm",
+      expect.objectContaining({ method: "POST" })
+    );
+    expect(secureFetchMock).toHaveBeenNthCalledWith(
+      3,
+      "/compose/send",
+      expect.objectContaining({ method: "POST" })
+    );
   });
 
   it("shows an error when attempting to send without a recipient", () => {

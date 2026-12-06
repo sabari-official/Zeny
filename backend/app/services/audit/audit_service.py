@@ -4,8 +4,9 @@ Provides structured, immutable persistence of security, sync, and lifecycle even
 displayed transparently in the Zeny Brain Console Security & Access Log.
 """
 
-from typing import Any
 import uuid
+from typing import Any
+
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.config import settings

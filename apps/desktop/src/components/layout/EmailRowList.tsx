@@ -1,4 +1,4 @@
-import React, { useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   Star,
@@ -14,15 +14,18 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import { EmailItem } from "../../types";
+import { EmailListSkeleton } from "../ui/Skeletons";
 
 interface EmailRowListProps {
   emails: EmailItem[];
   selectedEmailId: string | null;
   onSelectEmail: (email: EmailItem) => void;
   hasAccount?: boolean;
+  isConnectingAccount?: boolean;
   onOpenConnectAccount?: () => void;
   onRefresh?: () => void;
   isLoading?: boolean;
+  hasLoadError?: boolean;
   onToggleStar?: (email: EmailItem) => void;
   onToggleRead?: (email: EmailItem) => void;
   onQuickReply?: (email: EmailItem) => void;
@@ -31,14 +34,14 @@ interface EmailRowListProps {
 }
 
 const AVATAR_PALETTES = [
-  "bg-blue-500/15 text-blue-400 border-blue-500/30",
-  "bg-emerald-500/15 text-emerald-400 border-emerald-500/30",
-  "bg-violet-500/15 text-violet-400 border-violet-500/30",
-  "bg-amber-500/15 text-amber-400 border-amber-500/30",
-  "bg-rose-500/15 text-rose-400 border-rose-500/30",
-  "bg-cyan-500/15 text-cyan-400 border-cyan-500/30",
-  "bg-indigo-500/15 text-indigo-400 border-indigo-500/30",
-  "bg-fuchsia-500/15 text-fuchsia-400 border-fuchsia-500/30",
+  "bg-blue-500/15 text-blue-600 dark:text-blue-400 border-blue-500/30",
+  "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30",
+  "bg-violet-500/15 text-violet-600 dark:text-violet-400 border-violet-500/30",
+  "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30",
+  "bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30",
+  "bg-cyan-500/15 text-cyan-600 dark:text-cyan-400 border-cyan-500/30",
+  "bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 border-indigo-500/30",
+  "bg-fuchsia-500/15 text-fuchsia-600 dark:text-fuchsia-400 border-fuchsia-500/30",
 ];
 
 const getAvatarStyle = (text: string) => {
@@ -64,9 +67,11 @@ export const EmailRowList: React.FC<EmailRowListProps> = ({
   selectedEmailId,
   onSelectEmail,
   hasAccount = true,
+  isConnectingAccount = false,
   onOpenConnectAccount,
   onRefresh,
   isLoading = false,
+  hasLoadError = false,
   onToggleStar,
   onToggleRead,
   onQuickReply,
@@ -74,14 +79,32 @@ export const EmailRowList: React.FC<EmailRowListProps> = ({
   activeViewDescription,
 }) => {
   const parentRef = useRef<HTMLDivElement | null>(null);
-  const isCompact = localStorage.getItem("zeny_density") === "compact";
+  const [isCompact, setIsCompact] = useState<boolean>(() => {
+    const stream = localStorage.getItem("zeny_stream_density");
+    const legacy = localStorage.getItem("zeny_density");
+    return (stream ?? legacy) === "compact";
+  });
+
+  useEffect(() => {
+    const syncDensity = () => {
+      const stream = localStorage.getItem("zeny_stream_density");
+      const legacy = localStorage.getItem("zeny_density");
+      setIsCompact((stream ?? legacy) === "compact");
+    };
+    window.addEventListener("zeny-density-changed", syncDensity);
+    return () => window.removeEventListener("zeny-density-changed", syncDensity);
+  }, []);
 
   const virtualizer = useVirtualizer({
     count: emails.length,
     getScrollElement: () => parentRef.current,
-    estimateSize: () => (isCompact ? 58 : 78),
+    estimateSize: () => (isCompact ? 56 : 74),
     overscan: 8,
   });
+
+  useEffect(() => {
+    virtualizer.measure();
+  }, [isCompact, virtualizer]);
 
   const formatTimestamp = (dateStr: string) => {
     try {
@@ -135,24 +158,29 @@ export const EmailRowList: React.FC<EmailRowListProps> = ({
   };
 
   if (isLoading) {
+    return <EmailListSkeleton count={10} />;
+  }
+
+  if (hasLoadError && emails.length === 0) {
     return (
-      <div className="flex-1 overflow-y-auto bg-background/50 p-4 space-y-3">
-        {[1, 2, 3, 4, 5, 6, 7].map((i) => (
-          <div
-            key={i}
-            className="flex items-center gap-3.5 p-3.5 rounded-2xl bg-card/60 border border-border/40 animate-pulse"
+      <div className="flex-1 flex flex-col items-center justify-center p-8 bg-card text-center animate-kinetic-fade" role="alert">
+        <div className="w-14 h-14 rounded-2xl bg-amber-500/10 flex items-center justify-center text-amber-700 dark:text-amber-300 mb-3 border border-amber-500/30">
+          <AlertTriangle className="w-7 h-7" />
+        </div>
+        <h3 className="text-base font-bold text-foreground">Your mail couldn’t be loaded</h3>
+        <p className="text-xs text-muted-foreground max-w-sm mt-1 mb-5 leading-relaxed">
+          Your saved messages are safe. Try again, or close and reopen Zeny if the problem continues.
+        </p>
+        {onRefresh && (
+          <button
+            type="button"
+            onClick={onRefresh}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-primary text-primary-foreground text-xs font-semibold hover:opacity-90 cursor-pointer"
           >
-            <div className="w-10 h-10 rounded-full bg-muted/60 shrink-0" />
-            <div className="flex-1 space-y-2">
-              <div className="flex items-center gap-2">
-                <div className="w-28 h-3.5 bg-muted/60 rounded" />
-                <div className="w-16 h-3 bg-muted/40 rounded-full" />
-              </div>
-              <div className="w-3/4 h-3.5 bg-muted/60 rounded" />
-            </div>
-            <div className="w-14 h-3 bg-muted/40 rounded shrink-0" />
-          </div>
-        ))}
+            <RefreshCw className="w-4 h-4" />
+            <span>Try again</span>
+          </button>
+        )}
       </div>
     );
   }
@@ -160,42 +188,43 @@ export const EmailRowList: React.FC<EmailRowListProps> = ({
   if (emails.length === 0) {
     if (!hasAccount) {
       return (
-        <div className="flex-1 flex flex-col items-center justify-center p-8 bg-card text-center select-none">
-          <div className="w-16 h-16 rounded-2xl bg-primary/10 flex items-center justify-center text-primary mb-4 shadow-xs border border-primary/20">
-            <Mail className="w-8 h-8" />
+        <div className="flex-1 flex flex-col items-center justify-center p-8 bg-card text-center select-none animate-kinetic-fade">
+          <div className="w-14 h-14 rounded-2xl bg-primary/10 flex items-center justify-center text-primary mb-3 shadow-2xs border border-primary/20">
+            <Mail className="w-7 h-7" />
           </div>
-          <h3 className="text-lg font-bold text-foreground">No Google account connected</h3>
-          <p className="text-sm text-muted-foreground max-w-md mt-1 mb-6 leading-relaxed">
-            Connect your Gmail account to start viewing your unified messages, summaries, and action items.
+          <h3 className="text-base font-bold text-foreground">No Gmail account connected</h3>
+          <p className="text-xs text-muted-foreground max-w-sm mt-1 mb-5 leading-relaxed">
+            Connect a Gmail account to see your messages, summaries, and reminders here.
           </p>
           <button
             type="button"
             onClick={onOpenConnectAccount}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-primary hover:bg-primary/90 text-primary-foreground text-sm font-semibold transition-all shadow-xs cursor-pointer"
+            disabled={isConnectingAccount}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold active:scale-95 transition-all shadow-elevation-1 cursor-pointer disabled:opacity-60 disabled:cursor-wait"
           >
             <Plus className="w-4 h-4" />
-            <span>Connect Google Account</span>
+            <span>{isConnectingAccount ? "Connecting Gmail…" : "Connect Gmail"}</span>
           </button>
         </div>
       );
     }
 
     return (
-      <div className="flex-1 flex flex-col items-center justify-center p-8 bg-card text-center select-none">
-        <div className="w-16 h-16 rounded-2xl bg-muted/50 flex items-center justify-center text-muted-foreground mb-4 border border-border">
-          <Inbox className="w-8 h-8" />
+      <div className="flex-1 flex flex-col items-center justify-center p-8 bg-card text-center select-none animate-kinetic-fade">
+        <div className="w-14 h-14 rounded-2xl bg-muted/60 flex items-center justify-center text-muted-foreground mb-3 border border-border">
+          <Inbox className="w-7 h-7" />
         </div>
-        <h3 className="text-lg font-bold text-foreground">
-          {activeViewTitle ? `No messages in ${activeViewTitle}` : "No messages in this viewpoint"}
+        <h3 className="text-base font-bold text-foreground">
+          {activeViewTitle ? `No messages in ${activeViewTitle}` : "Inbox Zero"}
         </h3>
-        <p className="text-sm text-muted-foreground max-w-sm mt-1 mb-6">
-          {activeViewDescription || "There are no messages matching this category or filter right now."}
+        <p className="text-xs text-muted-foreground max-w-xs mt-1 mb-5">
+          {activeViewDescription || "You're all caught up! No messages match this filter."}
         </p>
         {onRefresh && (
           <button
             type="button"
             onClick={onRefresh}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-border hover:bg-accent text-foreground text-xs font-semibold transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-border hover:bg-muted text-foreground text-xs font-semibold active:scale-95 transition-all cursor-pointer"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             <span>Check for New Mail</span>
@@ -210,13 +239,13 @@ export const EmailRowList: React.FC<EmailRowListProps> = ({
   return (
     <div
       ref={parentRef}
-      className="flex-1 overflow-y-auto bg-background/50 select-none relative focus:outline-hidden px-2 py-1.5"
+      className="flex-1 overflow-y-auto bg-background/40 select-none relative focus:outline-hidden px-2 py-1.5"
       role="list"
       aria-label="Email message list"
     >
       {/* Category Viewpoint Banner (if active) */}
       {activeViewTitle && (
-        <div className="mx-1 mb-2 px-3.5 py-2.5 rounded-xl bg-card border border-border/80 flex items-center justify-between text-xs">
+        <div className="mx-1 mb-2 px-3 py-2 rounded-xl bg-card border border-border flex items-center justify-between text-xs shadow-2xs">
           <div className="flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-primary" />
             <span className="font-bold text-foreground">{activeViewTitle}</span>
@@ -271,13 +300,13 @@ export const EmailRowList: React.FC<EmailRowListProps> = ({
             >
               <div
                 className={`group relative h-full flex items-center gap-3 ${
-                  isCompact ? "px-2.5 py-1.5" : "px-3.5 py-2.5"
+                  isCompact ? "px-2.5 py-1.5" : "px-3.5 py-2"
                 } rounded-xl cursor-pointer text-sm transition-all border ${
                   isSelected
-                    ? "bg-primary/10 border-primary/40 shadow-xs ring-1 ring-primary/30"
+                    ? "bg-primary/10 border-primary shadow-xs ring-1 ring-primary/20"
                     : email.is_unread
-                    ? "bg-card hover:bg-accent/40 border-border/70 hover:border-border"
-                    : "bg-card/40 hover:bg-card/90 border-border/30 hover:border-border/60 text-muted-foreground"
+                    ? "bg-card hover:bg-muted/60 border-border/80 shadow-2xs"
+                    : "bg-card/40 hover:bg-card border-border/40 text-muted-foreground"
                 }`}
               >
                 {/* Left Active/Unread Indicator Bar */}
@@ -286,7 +315,7 @@ export const EmailRowList: React.FC<EmailRowListProps> = ({
                     isSelected
                       ? "bg-primary shadow-xs"
                       : email.is_unread
-                      ? "bg-primary/80"
+                      ? "bg-primary"
                       : "bg-transparent group-hover:bg-muted-foreground/30"
                   }`}
                 />
@@ -294,32 +323,31 @@ export const EmailRowList: React.FC<EmailRowListProps> = ({
                 {/* Avatar Monogram */}
                 <div
                   className={`${
-                    isCompact ? "w-7 h-7 text-[10px]" : "w-9 h-9 text-xs"
+                    isCompact ? "w-7 h-7 text-[10px]" : "w-8 h-8 text-xs"
                   } rounded-xl flex items-center justify-center font-bold shrink-0 border shadow-2xs transition-transform group-hover:scale-105 ${avatarStyle}`}
                 >
                   {initials}
                 </div>
 
-                {/* Main Card Body (Two-Tier Information Layout) */}
-                <div className="flex-1 min-w-0 flex flex-col justify-center gap-1">
+                {/* Main Card Body */}
+                <div className="flex-1 min-w-0 flex flex-col justify-center gap-0.5">
                   {/* Top Line: Sender, Account Pill, Category Badge, Priority Pills, Date */}
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0 overflow-hidden">
-                      {/* Sender Name */}
                       <span
                         className={`truncate text-xs ${
                           email.is_unread
                             ? "font-bold text-foreground"
-                            : "font-semibold text-foreground/80"
+                            : "font-semibold text-foreground/85"
                         }`}
                       >
                         {senderDisplay}
                       </span>
 
-                      {/* Account Identifier (if multi-account) */}
+                      {/* Account Identifier */}
                       {email.account_email && (
                         <span
-                          className="hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] bg-muted/60 text-muted-foreground font-mono shrink-0 max-w-[110px] truncate border border-border/40"
+                          className="hidden sm:inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[10px] bg-muted text-muted-foreground font-mono shrink-0 max-w-[110px] truncate border border-border"
                           title={`Received on ${email.account_email}`}
                         >
                           <span
@@ -332,32 +360,32 @@ export const EmailRowList: React.FC<EmailRowListProps> = ({
 
                       {/* Category Badge */}
                       {intel && (intel.subcategory_label || intel.category_label) && (
-                        <span className="hidden md:inline-flex items-center text-[10px] font-medium px-2 py-0.5 rounded-full bg-primary/[0.08] text-primary/90 border border-primary/20 shrink-0">
+                        <span className="hidden md:inline-flex items-center text-[10px] font-medium px-2 py-0.2 rounded-full bg-primary/10 text-primary border border-primary/20 shrink-0">
                           {intel.subcategory_label || intel.category_label}
                         </span>
                       )}
 
-                      {/* Importance / Status Pills */}
+                      {/* Priority Badges */}
                       {intel?.is_urgent && (
-                        <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-500 border border-rose-500/20 shrink-0">
+                        <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.2 rounded-full bg-red-500/10 text-red-600 dark:text-red-400 border border-red-500/20 shrink-0">
                           <AlertTriangle className="w-2.5 h-2.5" />
                           <span>Urgent</span>
                         </span>
                       )}
                       {intel?.needs_reply_soon && (
-                        <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-500 border border-amber-500/20 shrink-0">
+                        <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.2 rounded-full bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20 shrink-0">
                           <MessageSquareReply className="w-2.5 h-2.5" />
-                          <span>Reply Needed</span>
+                          <span>Needs Reply</span>
                         </span>
                       )}
                       {intel?.is_action_required && !intel.is_urgent && !intel.needs_reply_soon && (
-                        <span className="hidden lg:inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-500 border border-emerald-500/20 shrink-0">
+                        <span className="hidden lg:inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.2 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 shrink-0">
                           <CheckCircle2 className="w-2.5 h-2.5" />
                           <span>Action</span>
                         </span>
                       )}
                       {intel?.is_spam_or_suspicious && (
-                        <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-muted text-muted-foreground border border-border shrink-0">
+                        <span className="inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.2 rounded-full bg-muted text-muted-foreground border border-border shrink-0">
                           <ShieldAlert className="w-2.5 h-2.5" />
                           <span>Filtered</span>
                         </span>
@@ -381,18 +409,18 @@ export const EmailRowList: React.FC<EmailRowListProps> = ({
                       className={`truncate ${
                         email.is_unread
                           ? "font-semibold text-foreground"
-                          : "font-medium text-foreground/85"
+                          : "font-normal text-muted-foreground"
                       }`}
                     >
                       {email.subject || "(No Subject)"}
                     </span>
-                    <span className="text-muted-foreground/70 truncate hidden sm:inline">
+                    <span className="text-muted-foreground/60 truncate hidden sm:inline text-[11px]">
                       — {intel?.intent || email.snippet}
                     </span>
                   </div>
                 </div>
 
-                {/* Right Hover Actions Toolbar */}
+                {/* Right Hover Actions Dock */}
                 <div className="shrink-0 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                   {onToggleStar && (
                     <button
@@ -401,7 +429,7 @@ export const EmailRowList: React.FC<EmailRowListProps> = ({
                         e.stopPropagation();
                         onToggleStar(email);
                       }}
-                      className="p-1.5 rounded-lg text-muted-foreground hover:text-amber-500 hover:bg-accent transition-colors"
+                      className="p-1 rounded-lg text-muted-foreground hover:text-amber-500 hover:bg-muted transition-colors"
                       title={email.is_starred ? "Remove star" : "Star message"}
                     >
                       <Star
@@ -419,7 +447,7 @@ export const EmailRowList: React.FC<EmailRowListProps> = ({
                         e.stopPropagation();
                         onToggleRead(email);
                       }}
-                      className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
+                      className="p-1 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
                       title={email.is_unread ? "Mark as read" : "Mark as unread"}
                     >
                       {email.is_unread ? (
@@ -437,7 +465,7 @@ export const EmailRowList: React.FC<EmailRowListProps> = ({
                         e.stopPropagation();
                         onQuickReply(email);
                       }}
-                      className="p-1.5 rounded-lg text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors"
+                      className="p-1 rounded-lg text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors"
                       title="Quick reply"
                     >
                       <Reply className="w-3.5 h-3.5" />

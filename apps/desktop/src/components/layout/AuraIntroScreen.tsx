@@ -1,310 +1,266 @@
-import React, { useEffect, useState } from "react";
-import { Check } from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
+import { ArrowLeft, ArrowRight, Check, Inbox, ListChecks, MailCheck, RefreshCw } from "lucide-react";
 import { secureFetch } from "../../services/apiClient";
 
 interface AuraIntroScreenProps {
   onComplete: () => void;
 }
 
-const FRIENDLY_PHRASES = [
-  "Opening your workspace...",
-  "Organizing your inbox...",
-  "Preparing your views...",
-  "Almost ready...",
+const TOUR_STEPS = [
+  {
+    title: "Start with what matters",
+    description: "Urgent and important messages are easy to find, so you can focus your time.",
+    icon: MailCheck,
+  },
+  {
+    title: "Keep track of replies",
+    description: "See follow-ups and reminders alongside your messages.",
+    icon: ListChecks,
+  },
+  {
+    title: "Bring your Gmail together",
+    description: "View the Gmail accounts you connect in one organized inbox.",
+    icon: Inbox,
+  },
 ];
 
-const MiniAnimatedCharacter: React.FC<{ isReady: boolean }> = ({ isReady }) => {
-  return (
-    <div className="relative flex flex-col items-center justify-center my-3 select-none">
-      {/* Animated Floating Mascot */}
-      <div className={`relative transition-all duration-500 ${isReady ? "zeny-happy-bounce" : "zeny-floating"}`}>
-
-        {/* Soft Ambient Character Sparkles */}
-        <div className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-amber-400 animate-ping opacity-75" />
-        <div className="absolute top-5 -left-2 w-1.5 h-1.5 rounded-full bg-primary animate-pulse opacity-70" />
-
-        <svg
-          width="74"
-          height="74"
-          viewBox="0 0 80 80"
-          fill="none"
-          xmlns="http://www.w3.org/2000/svg"
-          className="drop-shadow-md"
-        >
-          {/* Top Antenna Halo / Pulse */}
-          <circle cx="40" cy="13" r="3.5" className="fill-primary animate-pulse" />
-          <path
-            d="M40 17V23"
-            stroke="currentColor"
-            strokeWidth="2.5"
-            strokeLinecap="round"
-            className="text-muted-foreground/50"
-          />
-
-          {/* Character Head & Body Shell */}
-          <rect
-            x="16"
-            y="23"
-            width="48"
-            height="43"
-            rx="18"
-            className="fill-card stroke-border"
-            strokeWidth="2"
-          />
-
-          {/* Visor Display Screen */}
-          <rect
-            x="22"
-            y="29"
-            width="36"
-            height="23"
-            rx="11.5"
-            className="fill-slate-900 dark:fill-black"
-          />
-
-          {/* Expressive Eyes */}
-          {isReady ? (
-            /* Happy curved eyes on success (^_^) */
-            <g className="stroke-emerald-400" strokeWidth="2.5" strokeLinecap="round">
-              <path d="M28 41C30 38 32 38 34 41" />
-              <path d="M46 41C48 38 50 38 52 41" />
-            </g>
-          ) : (
-            /* Blinking Glowing Round Eyes */
-            <g className="fill-cyan-400">
-              <ellipse cx="31" cy="40.5" rx="3.5" ry="4.5">
-                <animate
-                  attributeName="ry"
-                  values="4.5;4.5;0.5;4.5"
-                  keyTimes="0;0.9;0.95;1"
-                  dur="2.8s"
-                  repeatCount="indefinite"
-                />
-              </ellipse>
-              <ellipse cx="49" cy="40.5" rx="3.5" ry="4.5">
-                <animate
-                  attributeName="ry"
-                  values="4.5;4.5;0.5;4.5"
-                  keyTimes="0;0.9;0.95;1"
-                  dur="2.8s"
-                  repeatCount="indefinite"
-                />
-              </ellipse>
-            </g>
-          )}
-
-          {/* Rosy Cheeks */}
-          <circle cx="26" cy="46.5" r="2" className="fill-pink-400/40" />
-          <circle cx="54" cy="46.5" r="2" className="fill-pink-400/40" />
-
-          {/* Left Hand: Animated Wave */}
-          <g className="zeny-waving-arm origin-[14px_44px]">
-            <rect
-              x="8"
-              y="40"
-              width="7.5"
-              height="11"
-              rx="3.75"
-              className="fill-card stroke-border"
-              strokeWidth="1.5"
-            />
-          </g>
-
-          {/* Right Hand: Holding Mini Flying Mail Envelope */}
-          <g>
-            <rect
-              x="64.5"
-              y="41"
-              width="7.5"
-              height="11"
-              rx="3.75"
-              className="fill-card stroke-border"
-              strokeWidth="1.5"
-            />
-            {/* Cute Mini Mail Envelope with wing fold */}
-            <g transform="translate(62, 30) scale(0.72)">
-              <rect
-                width="18"
-                height="12"
-                rx="2.5"
-                className="fill-primary/20 stroke-primary"
-                strokeWidth="1.5"
-              />
-              <path
-                d="M1 1L9 7L17 1"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                className="text-primary"
-              />
-            </g>
-          </g>
-        </svg>
-      </div>
-
-      {/* Floating Dynamic Shadow */}
-      <div className="w-12 h-1.5 rounded-full bg-black/15 dark:bg-white/15 blur-[1px] mt-1 zeny-shadow" />
-    </div>
-  );
-};
-
 export const AuraIntroScreen: React.FC<AuraIntroScreenProps> = ({ onComplete }) => {
-  const [phaseIndex, setPhaseIndex] = useState(0);
-  const [progress, setProgress] = useState(25);
-  const [isReady, setIsReady] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [startupIssue, setStartupIssue] = useState(false);
+  const [isCheckingAgain, setIsCheckingAgain] = useState(false);
+  const [tourStep, setTourStep] = useState<number | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const onCompleteRef = useRef(onComplete);
 
   useEffect(() => {
-    let isCancelled = false;
-    let pollTimer: ReturnType<typeof setTimeout> | undefined;
-    let textTimer: ReturnType<typeof setInterval> | undefined;
+    onCompleteRef.current = onComplete;
+  }, [onComplete]);
 
-    // Smoothly progress visual indicators
-    textTimer = setInterval(() => {
-      setPhaseIndex((prev) => {
-        const next = (prev + 1) % FRIENDLY_PHRASES.length;
-        setProgress((p) => Math.min(92, p + 16));
-        return next;
-      });
-    }, 700);
+  useEffect(() => {
+    let active = true;
+    let pollTimer: ReturnType<typeof setTimeout> | undefined;
+    setReady(false);
+    setStartupIssue(false);
+    setIsCheckingAgain(attempt > 0);
+
+    const timeoutTimer = setTimeout(() => {
+      if (active) {
+        setStartupIssue(true);
+        setIsCheckingAgain(false);
+      }
+    }, 15000);
 
     const checkReady = async () => {
       try {
-        const res = await secureFetch<{ status: string }>("/health");
-        if (isCancelled) return;
-
-        if (res.ok && res.data?.status === "ok") {
-          setIsReady(true);
-          setProgress(100);
-          if (textTimer) clearInterval(textTimer);
-
-          // Give a brief, pleasant moment to see the happy ready character
-          setTimeout(() => {
-            if (!isCancelled) {
-              onComplete();
-            }
-          }, 600);
-        } else {
-          pollTimer = setTimeout(checkReady, 500);
+        const result = await secureFetch<{ ready: boolean }>("/ready");
+        if (!active) return;
+        if (result.ok && result.data?.ready) {
+          setReady(true);
+          setStartupIssue(false);
+          setIsCheckingAgain(false);
+          clearTimeout(timeoutTimer);
+          return;
         }
       } catch {
-        if (!isCancelled) {
-          pollTimer = setTimeout(checkReady, 500);
-        }
+        // Keep the welcome screen open while the local app finishes starting.
       }
+
+      if (active) pollTimer = setTimeout(checkReady, 900);
     };
 
     void checkReady();
 
     return () => {
-      isCancelled = true;
+      active = false;
       if (pollTimer) clearTimeout(pollTimer);
-      if (textTimer) clearInterval(textTimer);
+      clearTimeout(timeoutTimer);
     };
-  }, [onComplete]);
+  }, [attempt]);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" || (event.key === "Enter" && ready)) {
+        event.preventDefault();
+        onCompleteRef.current();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [ready]);
+
+  const retryStartup = () => {
+    setIsCheckingAgain(true);
+    setAttempt((current) => current + 1);
+  };
+
+  const activeTour = tourStep === null ? null : TOUR_STEPS[tourStep];
+  const TourIcon = activeTour?.icon;
 
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Welcome to Zeny"
-      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-background text-foreground transition-colors select-none px-6"
+      aria-labelledby="welcome-title"
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-background px-5 py-8 text-foreground"
     >
-      {/* Inline styles for the smooth character animations */}
-      <style>{`
-        @keyframes zenyFloat {
-          0%, 100% { transform: translateY(0px); }
-          50% { transform: translateY(-7px); }
-        }
-        @keyframes zenyShadow {
-          0%, 100% { transform: scale(1); opacity: 0.5; }
-          50% { transform: scale(0.72); opacity: 0.2; }
-        }
-        @keyframes zenyWave {
-          0%, 100% { transform: rotate(0deg); }
-          25% { transform: rotate(-16deg); }
-          75% { transform: rotate(14deg); }
-        }
-        @keyframes zenyBounce {
-          0%, 100% { transform: translateY(0px) scale(1); }
-          50% { transform: translateY(-10px) scale(1.05); }
-        }
-        .zeny-floating {
-          animation: zenyFloat 2.4s ease-in-out infinite;
-        }
-        .zeny-shadow {
-          animation: zenyShadow 2.4s ease-in-out infinite;
-        }
-        .zeny-waving-arm {
-          animation: zenyWave 1.6s ease-in-out infinite;
-        }
-        .zeny-happy-bounce {
-          animation: zenyBounce 0.5s ease-in-out infinite;
-        }
-      `}</style>
+      <div className="pointer-events-none absolute inset-x-0 top-0 h-1 bg-primary" />
+      <div className="grid w-full max-w-5xl overflow-hidden rounded-3xl border border-border bg-card shadow-elevation-3 md:grid-cols-[1.05fr_0.95fr]">
+        <section className="flex flex-col justify-between gap-10 p-7 sm:p-10">
+          <div>
+            <div className="mb-10 flex items-center gap-3">
+              <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-border bg-background p-2">
+                <img src="/zeny-icon.png" alt="" className="h-full w-full object-contain" />
+              </div>
+              <div>
+                <p className="text-sm font-bold tracking-wide">ZENY</p>
+                <p className="text-xs text-muted-foreground">Your email, in order</p>
+              </div>
+            </div>
 
-      {/* Ambient background glow radiating from behind the logo */}
-      <div className="absolute w-[440px] h-[440px] bg-primary/10 rounded-full blur-3xl pointer-events-none -z-10 animate-pulse" />
-
-      <div className="flex flex-col items-center max-w-sm w-full text-center animate-in fade-in zoom-in-95 duration-500">
-
-        {/* Centerpiece: Glowing Radiant Logo */}
-        <div className="relative mb-5 flex items-center justify-center">
-          {/* Subtle outer animated ring */}
-          <div className="absolute -inset-4 rounded-full bg-gradient-to-tr from-primary/25 via-blue-500/15 to-indigo-500/25 blur-xl animate-pulse" />
-
-          {/* Logo badge */}
-          <div className="relative w-28 h-28 rounded-3xl bg-card/95 backdrop-blur-md border border-border shadow-2xl flex items-center justify-center p-3 transition-transform hover:scale-105 duration-300">
-            <img
-              src="/zeny-icon.png"
-              alt="Zeny Logo"
-              className="w-22 h-22 object-contain drop-shadow-md select-none pointer-events-none"
-            />
-          </div>
-        </div>
-
-        {/* Brand Name & Friendly Subtitle */}
-        <div className="space-y-1 mb-2">
-          <h1 className="text-3xl font-extrabold tracking-tight text-foreground font-sans">
-            Zeny
-          </h1>
-          <p className="text-xs font-medium text-muted-foreground tracking-wide">
-            Your Personal Email Workspace
-          </p>
-        </div>
-
-        {/* Mini Animated Character Loader */}
-        <MiniAnimatedCharacter isReady={isReady} />
-
-        {/* Minimalist Progress Indicator */}
-        <div className="w-60 space-y-2.5 mt-2">
-          {/* Sleek, thin progress bar */}
-          <div className="w-full h-1 bg-muted rounded-full overflow-hidden">
-            <div
-              className="h-full bg-primary rounded-full transition-all duration-500 ease-out"
-              style={{ width: `${progress}%` }}
-            />
+            <p className="mb-3 text-sm font-semibold text-primary">A fresh start for your inbox</p>
+            <h1 id="welcome-title" className="max-w-lg text-3xl font-semibold leading-tight tracking-tight sm:text-4xl">
+              Good to see you.
+              <span className="mt-1 block text-muted-foreground">Let’s make room for what matters.</span>
+            </h1>
+            <p className="mt-5 max-w-md text-sm leading-6 text-muted-foreground">
+              Bring messages, important updates, and follow-ups into one calm place.
+            </p>
           </div>
 
-          {/* Friendly Status Caption with Animated Bouncing Dots */}
-          <div className="flex items-center justify-center gap-1.5 text-xs font-medium text-muted-foreground h-5">
-            {isReady ? (
-              <span className="flex items-center gap-1.5 text-primary font-semibold animate-in fade-in duration-200">
-                <Check className="w-3.5 h-3.5" />
-                <span>Ready</span>
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-1.5 transition-opacity duration-300">
-                <span>{FRIENDLY_PHRASES[phaseIndex]}</span>
-                <span className="inline-flex gap-0.5">
-                  <span className="w-1 h-1 rounded-full bg-primary animate-bounce [animation-delay:-0.3s]" />
-                  <span className="w-1 h-1 rounded-full bg-primary animate-bounce [animation-delay:-0.15s]" />
-                  <span className="w-1 h-1 rounded-full bg-primary animate-bounce" />
-                </span>
-              </span>
-            )}
-          </div>
-        </div>
+          {activeTour && TourIcon ? (
+            <div key={tourStep} className="rounded-2xl border border-border bg-background p-5 animate-kinetic-fade" aria-live="polite">
+              <div className="mb-5 flex items-center justify-between">
+                <span className="text-xs font-medium text-muted-foreground">A quick look · {tourStep! + 1} of {TOUR_STEPS.length}</span>
+                <button type="button" onClick={() => setTourStep(null)} className="text-xs font-semibold text-muted-foreground hover:text-foreground">
+                  Close tour
+                </button>
+              </div>
+              <div className="flex gap-4">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground">
+                  <TourIcon className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <div>
+                  <h2 className="text-sm font-semibold">{activeTour.title}</h2>
+                  <p className="mt-1 text-sm leading-5 text-muted-foreground">{activeTour.description}</p>
+                </div>
+              </div>
+              <div className="mt-5 flex items-center justify-between">
+                <button
+                  type="button"
+                  onClick={() => setTourStep((current) => Math.max(0, (current ?? 0) - 1))}
+                  disabled={tourStep === 0}
+                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-semibold text-muted-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" /> Back
+                </button>
+                {tourStep! < TOUR_STEPS.length - 1 ? (
+                  <button
+                    type="button"
+                    onClick={() => setTourStep((current) => Math.min(TOUR_STEPS.length - 1, (current ?? 0) + 1))}
+                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-semibold text-foreground hover:bg-muted"
+                  >
+                    Next <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                ) : (
+                  <button type="button" onClick={() => setTourStep(null)} className="rounded-lg px-2 py-1.5 text-xs font-semibold text-foreground hover:bg-muted">
+                    Finish tour
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div>
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={onComplete}
+                  disabled={!ready && !startupIssue}
+                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-primary px-5 py-3 text-sm font-semibold text-primary-foreground transition-colors hover:opacity-90 disabled:cursor-wait disabled:opacity-60"
+                >
+                  {ready ? "Open my inbox" : startupIssue ? "Open anyway" : "Getting Zeny ready…"}
+                  {ready ? <ArrowRight className="h-4 w-4" aria-hidden="true" /> : null}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTourStep(0)}
+                  className="min-h-11 rounded-xl border border-border px-4 py-3 text-sm font-semibold hover:bg-muted"
+                >
+                  Take a quick look
+                </button>
+              </div>
 
+              <div className="mt-6 min-h-12" aria-live="polite">
+                {ready ? (
+                  <p className="flex items-center gap-2 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+                    <Check className="h-4 w-4" aria-hidden="true" /> Your inbox is ready.
+                  </p>
+                ) : startupIssue ? (
+                  <div className="flex flex-wrap items-center gap-3 text-xs text-amber-800 dark:text-amber-200" role="alert">
+                    <span>Zeny is taking longer than expected to start.</span>
+                    <button type="button" onClick={retryStartup} disabled={isCheckingAgain} className="inline-flex items-center gap-1 font-semibold underline disabled:opacity-50">
+                      <RefreshCw className={`h-3.5 w-3.5 ${isCheckingAgain ? "animate-spin" : ""}`} aria-hidden="true" />
+                      {isCheckingAgain ? "Checking…" : "Try again"}
+                    </button>
+                  </div>
+                ) : (
+                  <p className="text-xs text-muted-foreground">Getting your email ready. This usually takes a moment.</p>
+                )}
+              </div>
+            </div>
+          )}
+        </section>
+
+        <aside className="flex flex-col justify-between border-t border-border bg-background p-7 sm:p-10 md:border-l md:border-t-0">
+          <div>
+            <div className="relative mb-7 overflow-hidden rounded-2xl border border-border bg-card p-4 shadow-elevation-1">
+              <div className="absolute -right-9 -top-12 h-32 w-32 rounded-full bg-primary/10 blur-2xl" aria-hidden="true" />
+              <div className="relative flex items-center justify-between">
+                <div>
+                  <p className="text-sm font-semibold">Your day, at a glance</p>
+                  <p className="mt-1 text-xs text-muted-foreground">A calmer way to keep up.</p>
+                </div>
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                  <MailCheck className="h-5 w-5" aria-hidden="true" />
+                </div>
+              </div>
+              <div className="relative mt-4 rounded-xl border border-border bg-background p-3 animate-kinetic-fade">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate text-xs font-semibold">A message that matters</span>
+                  <span className="shrink-0 rounded-full bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">Important</span>
+                </div>
+                <div className="mt-3 h-2 w-4/5 rounded-full bg-muted" />
+                <div className="mt-2 h-2 w-3/5 rounded-full bg-muted" />
+              </div>
+            </div>
+
+            <p className="text-sm font-semibold">A little less noise.</p>
+            <p className="mt-1 text-xs leading-5 text-muted-foreground">Everything you need, close at hand.</p>
+
+            <div className="mt-7 space-y-3">
+              {[
+                { icon: MailCheck, title: "Important messages", text: "See what needs your attention." },
+                { icon: ListChecks, title: "Replies and reminders", text: "Keep the next steps in view." },
+                { icon: Inbox, title: "Your connected accounts", text: "Move between your Gmail accounts easily." },
+              ].map(({ icon: Icon, title, text }) => (
+                <div key={title} className="flex items-center gap-3 rounded-xl border border-border bg-card p-3.5">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground">
+                    <Icon className="h-4 w-4" aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium">{title}</p>
+                    <p className="mt-0.5 text-xs text-muted-foreground">{text}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="mt-8 border-t border-border pt-4 text-xs text-muted-foreground">
+            Press <kbd className="rounded border border-border bg-card px-1.5 py-0.5 font-medium text-foreground">Enter</kbd> to open when ready
+            <span className="px-2">·</span>
+            <kbd className="rounded border border-border bg-card px-1.5 py-0.5 font-medium text-foreground">Esc</kbd> to continue
+          </div>
+        </aside>
       </div>
     </div>
   );

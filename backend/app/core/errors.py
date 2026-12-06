@@ -5,9 +5,11 @@ from fastapi import Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from backend.app.core.config import settings
+from backend.app.observability.logging import get_logger
 
 
 class ErrorPayload(BaseModel):
@@ -143,28 +145,38 @@ async def validation_error_handler(request: Request, exc: Exception) -> JSONResp
         )
     )
     return JSONResponse(
-        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
         content=payload.model_dump(),
     )
 
-
-from backend.app.observability.logging import get_logger
 
 logger = get_logger("core.errors")
 
 
 async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     """Handles unexpected 500 exceptions, strictly redacting stack traces and internal secrets."""
-    logger.exception("unhandled_server_exception", error=str(exc), path=str(request.url))
+    logger.error("unhandled_server_exception", error_type=type(exc).__name__, path=request.url.path)
+    if isinstance(exc, SQLAlchemyError):
+        error_code = "SAVED_MAIL_UNAVAILABLE"
+        message = "Zeny couldn’t reach the place where your saved mail is kept. Check your connection and try again."
+        status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    else:
+        error_code = "INTERNAL_ERROR"
+        message = (
+            f"An unexpected internal server error occurred: {exc}"
+            if settings.app_env != "production"
+            else "Zeny couldn’t complete that request. Try again in a moment."
+        )
+        status_code = status.HTTP_500_INTERNAL_SERVER_ERROR
     payload = ApiErrorResponse(
         error=ErrorPayload(
-            code="INTERNAL_ERROR",
-            message=f"An unexpected internal server error occurred: {exc}" if settings.app_env != "production" else "An unexpected internal server error occurred",
+            code=error_code,
+            message=message,
             request_id=get_request_id(request),
             details=[],
         )
     )
     return JSONResponse(
-        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        status_code=status_code,
         content=payload.model_dump(),
     )

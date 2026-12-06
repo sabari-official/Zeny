@@ -13,7 +13,17 @@ interface ComposeModalProps {
   initialBody?: string;
   contextEmailId?: string;
   privacyMode?: "local_only" | "cloud_allowed";
+  onPrivacyModeChange?: (mode: "local_only" | "cloud_allowed") => void;
   onSendSuccess?: (messageId: string) => void;
+}
+
+interface SendPayload {
+  account_id: string;
+  to: string;
+  subject: string;
+  body: string;
+  cc?: string;
+  bcc?: string;
 }
 
 export const ComposeModal: React.FC<ComposeModalProps> = ({
@@ -26,6 +36,7 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
   initialBody = "",
   contextEmailId,
   privacyMode = "local_only",
+  onPrivacyModeChange,
   onSendSuccess,
 }) => {
   const activeAccounts = accounts.filter((a) => a.status === "active");
@@ -49,6 +60,10 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
   const [isConfirmingSend, setIsConfirmingSend] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  const [pendingSendApproval, setPendingSendApproval] = useState<{
+    id: string;
+    payload: SendPayload;
+  } | null>(null);
 
   const QUICK_TEMPLATES = [
     { label: "🤝 Confirm & Accept", prompt: "Write a polite confirmation accepting this invitation or proposal." },
@@ -80,6 +95,7 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
         setSelectedAccountId(accounts[0].id);
       }
       setIsConfirmingSend(false);
+      setPendingSendApproval(null);
       setSendError(null);
       setAiError(null);
     }
@@ -92,6 +108,7 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
       if (e.key === "Escape") {
         if (isConfirmingSend) {
           setIsConfirmingSend(false);
+          setPendingSendApproval(null);
         } else {
           onClose();
         }
@@ -105,13 +122,17 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
 
   const currentAccount = accounts.find((a) => a.id === selectedAccountId);
 
-  const handleGenerateAiDraft = async (customPrompt?: string) => {
+  const handleGenerateAiDraft = async (
+    customPrompt?: string,
+    forcedPrivacyMode?: "local_only" | "cloud_allowed"
+  ) => {
     const promptToUse = customPrompt || aiPrompt.trim();
     if (!promptToUse) return;
     setIsGeneratingAi(true);
     setAiError(null);
 
     try {
+      const effectivePrivacy = forcedPrivacyMode || privacyMode;
       const res = await secureFetch<{
         suggested_subject: string;
         suggested_body: string;
@@ -124,7 +145,7 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
           tone: aiTone,
           account_id: selectedAccountId || undefined,
           context_email_id: contextEmailId || undefined,
-          privacy_mode: privacyMode,
+          privacy_mode: effectivePrivacy,
         }),
       });
 
@@ -134,31 +155,59 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
         }
         setBody(res.data.suggested_body);
       } else {
-        setAiError(res.error?.message || "Could not generate AI draft. Check AI service status.");
+        setAiError(res.error?.message || "Zeny couldn’t suggest a reply right now. You can still write and send your message.");
       }
-    } catch (err: any) {
-      setAiError(err?.message || "Failed to contact AI service.");
+    } catch {
+      setAiError("Zeny couldn’t reach the writing helper. Check the model in Settings, then try again.");
     } finally {
       setIsGeneratingAi(false);
     }
   };
 
-  const handleInitiateSend = () => {
+  const handleInitiateSend = async () => {
     setSendError(null);
     if (!selectedAccountId) {
-      setSendError("Please select an active Google account to send from.");
+      setSendError("Choose the Gmail account you want to send from.");
       return;
     }
     if (!to.trim()) {
-      setSendError("Please specify at least one recipient in the 'To' field.");
+      setSendError("Add at least one recipient in the To field.");
       return;
     }
     if (!body.trim()) {
-      setSendError("Cannot send an empty email body.");
+      setSendError("Write a message before sending.");
       return;
     }
-    // Open confirmation dialogue (Explicit User Confirmation Rule)
-    setIsConfirmingSend(true);
+    if (!(currentAccount?.granted_scopes || []).includes("https://www.googleapis.com/auth/gmail.send")) {
+      setSendError("This account can read mail but cannot send it yet. Choose another account or allow sending in Gmail account settings.");
+      return;
+    }
+
+    const payload: SendPayload = {
+      account_id: selectedAccountId,
+      to: to.trim(),
+      subject: subject.trim(),
+      body: body.trim(),
+      cc: cc.trim() || undefined,
+      bcc: bcc.trim() || undefined,
+    };
+    setIsSending(true);
+    try {
+      const staged = await secureFetch<{ id: string }>("/compose/send/approval", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      if (!staged.ok || !staged.data) {
+        setSendError(staged.error?.message || "Zeny couldn’t prepare this message for your review. Please try again.");
+        return;
+      }
+      setPendingSendApproval({ id: staged.data.id, payload });
+      setIsConfirmingSend(true);
+    } catch {
+      setSendError("Zeny couldn’t prepare this message for your review. Please try again.");
+    } finally {
+      setIsSending(false);
+    }
   };
 
   const handleConfirmedSend = async () => {
@@ -166,34 +215,49 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
     setSendError(null);
 
     try {
+      if (!pendingSendApproval) {
+        throw new Error("This review has expired. Please review the message again before sending.");
+      }
+
+      const { id: approvalId, payload } = pendingSendApproval;
+      const approved = await secureFetch(`/compose/send/approval/${approvalId}/confirm`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      if (!approved.ok) {
+        setSendError(approved.error?.message || "This message could not be approved. Please review it again.");
+        setIsConfirmingSend(false);
+        setPendingSendApproval(null);
+        return;
+      }
+
       const res = await secureFetch<{
         status: string;
         gmail_message_id: string;
         recipient: string;
       }>("/compose/send", {
         method: "POST",
-        body: JSON.stringify({
-          account_id: selectedAccountId,
-          to: to.trim(),
-          subject: subject.trim(),
-          body: body.trim(),
-          cc: cc.trim() || undefined,
-          bcc: bcc.trim() || undefined,
-          confirmed: true,
-        }),
+        body: JSON.stringify({ ...payload, approval_id: approvalId }),
       });
 
       if (res.ok && res.data) {
         setIsConfirmingSend(false);
+        setPendingSendApproval(null);
         onSendSuccess?.(res.data.gmail_message_id);
         onClose();
       } else {
-        setSendError(res.error?.message || "Send failed. Review your Gmail connection and retry.");
+        setSendError(
+          res.status === 0 || res.status >= 500
+            ? "Gmail's send result could not be confirmed. Check Sent before trying again. This approval cannot be reused."
+            : res.error?.message || "Gmail didn’t send the message. Review it and try again."
+        );
         setIsConfirmingSend(false);
+        setPendingSendApproval(null);
       }
-    } catch (err: any) {
-      setSendError(err?.message || "Network error while sending message.");
+    } catch {
+      setSendError("Gmail's send result could not be confirmed. Check Sent before trying again.");
       setIsConfirmingSend(false);
+      setPendingSendApproval(null);
     } finally {
       setIsSending(false);
     }
@@ -204,9 +268,9 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label={contextEmailId ? "Reply to Email" : "New Message"}
-      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-in fade-in duration-150"
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-kinetic-fade select-none"
     >
-      <div className="relative w-full max-w-2xl bg-card rounded-2xl shadow-2xl border border-border flex flex-col max-h-[90vh] overflow-hidden">
+      <div className="relative w-full max-w-2xl bg-card rounded-3xl shadow-elevation-3 border border-border flex flex-col max-h-[90vh] overflow-hidden animate-kinetic-scale text-foreground">
         {/* Modal Header */}
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-border bg-background/80">
           <div className="flex items-center gap-2">
@@ -242,20 +306,21 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
               <select
                 value={selectedAccountId}
                 onChange={(e) => setSelectedAccountId(e.target.value)}
+              disabled={isConfirmingSend}
                 className="flex-1 bg-background border border-border rounded-lg px-2.5 py-1.5 text-xs text-foreground focus:outline-hidden focus:border-primary cursor-pointer font-medium"
               >
                 {activeAccounts.map((acc) => {
                   const hasSend = (acc.granted_scopes || []).includes("https://www.googleapis.com/auth/gmail.send");
                   return (
                     <option key={acc.id} value={acc.id}>
-                      {acc.email_address} {hasSend ? "(Full Send & Reply)" : "(Read-Only)"}
+                      {acc.email_address} {hasSend ? "(Can send and read)" : "(Can read only)"}
                     </option>
                   );
                 })}
               </select>
             ) : (
               <span className="text-foreground font-medium">
-                {currentAccount?.email_address || activeAccounts[0]?.email_address || "No active account"}
+                {currentAccount?.email_address || activeAccounts[0]?.email_address || "No Gmail account selected"}
               </span>
             )}
           </div>
@@ -264,20 +329,23 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
             <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-800 dark:text-amber-200 text-xs flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
-                <span>This account has read-only access. Switch to an authorized sender or enable sending.</span>
+                <span>This account can read mail but cannot send messages yet. Choose another account or allow sending.</span>
               </div>
               <button
                 type="button"
                 onClick={async () => {
                   try {
-                    await secureFetch("/accounts/authorize_oauth", { method: "POST" });
+                    await secureFetch("/accounts/authorize_oauth", {
+                      method: "POST",
+                      body: JSON.stringify({ include_send: true }),
+                    });
                   } catch (e) {
                     console.error(e);
                   }
                 }}
                 className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold text-[11px] shrink-0 transition-colors shadow-2xs cursor-pointer"
               >
-                Enable Send &amp; Reply
+                Allow sending
               </button>
             </div>
           )}
@@ -289,6 +357,7 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
               type="email"
               value={to}
               onChange={(e) => setTo(e.target.value)}
+              disabled={isConfirmingSend}
               placeholder="recipient@example.com"
               className="flex-1 bg-transparent border-b border-border py-1 text-xs text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:border-primary"
             />
@@ -310,6 +379,7 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
                   type="email"
                   value={cc}
                   onChange={(e) => setCc(e.target.value)}
+                  disabled={isConfirmingSend}
                   placeholder="cc@example.com"
                   className="flex-1 bg-transparent border-b border-border py-1 text-xs text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:border-primary"
                 />
@@ -320,6 +390,7 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
                   type="email"
                   value={bcc}
                   onChange={(e) => setBcc(e.target.value)}
+                  disabled={isConfirmingSend}
                   placeholder="bcc@example.com"
                   className="flex-1 bg-transparent border-b border-border py-1 text-xs text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:border-primary"
                 />
@@ -334,6 +405,7 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
               type="text"
               value={subject}
               onChange={(e) => setSubject(e.target.value)}
+              disabled={isConfirmingSend}
               placeholder="Subject line"
               className="flex-1 bg-transparent border-b border-border py-1 text-xs font-semibold text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:border-primary"
             />
@@ -341,12 +413,39 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
 
           {/* AI Drafting & Polishing Suite */}
           <div className="p-3 rounded-xl bg-muted/40 border border-border space-y-2.5">
-            <div className="flex items-center justify-between text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="font-semibold text-foreground flex items-center gap-1.5">
                 <Sparkles className="w-3.5 h-3.5 text-primary" />
                 <span>AI Compose &amp; Polish Assistant</span>
               </span>
-              <div className="flex items-center gap-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {onPrivacyModeChange && (
+                  <div className="flex items-center rounded-lg bg-background border border-border p-0.5 text-[10px]">
+                    <button
+                      type="button"
+                      onClick={() => onPrivacyModeChange("local_only")}
+                      className={`px-2 py-0.5 rounded-md font-medium transition-colors cursor-pointer ${
+                        privacyMode === "local_only"
+                          ? "bg-muted text-foreground font-bold"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      On this laptop
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onPrivacyModeChange("cloud_allowed")}
+                      className={`px-2 py-0.5 rounded-md font-medium transition-colors cursor-pointer ${
+                        privacyMode === "cloud_allowed"
+                          ? "bg-primary text-primary-foreground font-bold"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      Online help
+                    </button>
+                  </div>
+                )}
+                <div className="flex items-center gap-1">
                 {(["professional", "friendly", "concise", "formal"] as const).map((t) => (
                   <button
                     key={t}
@@ -361,6 +460,7 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
                     {t}
                   </button>
                 ))}
+                </div>
               </div>
             </div>
 
@@ -409,7 +509,26 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
                 )}
               </button>
             </div>
-            {aiError && <div className="text-[11px] text-destructive">{aiError}</div>}
+            {aiError && (
+              <div className="flex flex-col gap-1.5 text-[11px] text-destructive">
+                <span>{aiError}</span>
+                {privacyMode === "local_only" &&
+                  onPrivacyModeChange &&
+                  /online|privacy|permitted|took too long/i.test(aiError) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onPrivacyModeChange("cloud_allowed");
+                        void handleGenerateAiDraft(aiPrompt.trim() || undefined, "cloud_allowed");
+                      }}
+                      className="self-start inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-primary text-primary-foreground font-semibold hover:opacity-90 cursor-pointer"
+                    >
+                      <Sparkles className="w-3 h-3" />
+                      <span>Use online help</span>
+                    </button>
+                  )}
+              </div>
+            )}
           </div>
 
           {/* Email Body */}
@@ -417,6 +536,7 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
             <textarea
               value={body}
               onChange={(e) => setBody(e.target.value)}
+              disabled={isConfirmingSend}
               placeholder="Write your email here..."
               rows={10}
               className="w-full bg-background border border-border rounded-xl p-3 text-xs leading-relaxed text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:border-primary resize-y"
@@ -425,6 +545,23 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
         </div>
 
         {/* Modal Footer */}
+        {isConfirmingSend && pendingSendApproval && (
+          <section
+            className="mx-5 mb-2 rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 text-xs"
+            aria-label="Exact message awaiting approval"
+          >
+            <p className="font-semibold text-amber-800 dark:text-amber-200">
+              Confirm this exact message. It will be sent once.
+            </p>
+            <p className="mt-1"><strong>To:</strong> {pendingSendApproval.payload.to}</p>
+            {pendingSendApproval.payload.cc && <p><strong>Cc:</strong> {pendingSendApproval.payload.cc}</p>}
+            {pendingSendApproval.payload.bcc && <p><strong>Bcc:</strong> {pendingSendApproval.payload.bcc}</p>}
+            <p><strong>Subject:</strong> {pendingSendApproval.payload.subject || "(No subject)"}</p>
+            <pre className="mt-2 max-h-28 overflow-auto whitespace-pre-wrap break-words font-sans">
+              {pendingSendApproval.payload.body}
+            </pre>
+          </section>
+        )}
         <div className="px-5 py-3 border-t border-border bg-background/80 flex items-center justify-between">
           <button
             type="button"
@@ -438,11 +575,14 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
             /* Explicit Confirmation Barrier */
             <div className="flex items-center gap-2">
               <span className="text-xs text-amber-600 dark:text-amber-400 font-semibold">
-                Send to {to}?
+                Review and send the exact message below.
               </span>
               <button
                 type="button"
-                onClick={() => setIsConfirmingSend(false)}
+                onClick={() => {
+                  setIsConfirmingSend(false);
+                  setPendingSendApproval(null);
+                }}
                 className="px-3 py-1.5 rounded-xl text-xs font-semibold text-muted-foreground hover:text-foreground hover:bg-accent"
               >
                 Cancel

@@ -46,12 +46,19 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """
     setup_logging(log_level=settings.app_log_level)
     logger = get_logger("app.lifecycle")
+    app.state.database_ready = False
     try:
         from backend.app.db.session import init_db
+
         await init_db()
         logger.info("database_initialized")
+    except Exception as exc:
+        logger.error("database_init_failed", error=str(exc))
+        raise RuntimeError("The database could not be initialized; the API will not start.") from exc
+    app.state.database_ready = True
 
-        if settings.app_env != "test":
+    if settings.app_env != "test":
+        try:
             from backend.app.db.session import async_session_factory
             from backend.app.services.audit.audit_service import record_audit_event
 
@@ -65,8 +72,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
                     actor="system",
                     safe_metadata={"env": settings.app_env, "version": "0.1.0"},
                 )
-    except Exception as exc:
-        logger.error("database_init_failed", error=str(exc))
+        except Exception as exc:
+            logger.warning("startup_audit_event_failed", error_type=type(exc).__name__)
     logger.info(
         "api_starting",
         host=settings.local_api_host,
@@ -75,7 +82,11 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         env=settings.app_env,
     )
     try:
-        from backend.app.services.ai.enrichment_worker import start_enrichment_worker, stop_enrichment_worker
+        from backend.app.services.ai.enrichment_worker import (
+            start_enrichment_worker,
+            stop_enrichment_worker,
+        )
+
         if settings.app_env != "test":
             await start_enrichment_worker()
     except Exception as exc:
@@ -138,6 +149,7 @@ def create_app() -> FastAPI:
         return response
 
     if index_file.exists():
+
         @app.get("/", include_in_schema=False)
         async def serve_root() -> HTMLResponse:
             return render_index()

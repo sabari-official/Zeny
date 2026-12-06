@@ -34,8 +34,12 @@ interface UIState {
   setComposeState: (state: ComposeState | ((prev: ComposeState) => ComposeState)) => void;
 }
 
+const savedTheme = localStorage.getItem("zeny_theme");
+const initialTheme: UIState["theme"] = savedTheme === "dark" ? "dark" : "light";
+document.documentElement.classList.toggle("dark", initialTheme === "dark");
+
 export const useUIStore = create<UIState>((set) => ({
-  theme: (localStorage.getItem("zeny_theme") as "light" | "dark") || "light",
+  theme: initialTheme,
   isSidebarCollapsed: false,
   isTasksOpen: false,
   isAssistantOpen: false,
@@ -43,7 +47,7 @@ export const useUIStore = create<UIState>((set) => ({
     const saved = localStorage.getItem("zeny_right_panel_width");
     return saved ? Number(saved) : 420;
   })(),
-  assistantPrivacyMode: "local_only",
+  assistantPrivacyMode: localStorage.getItem("zeny_ai_privacy_mode") === "cloud_allowed" ? "cloud_allowed" : "local_only",
   isBrainConsoleOpen: false,
   syncNotice: null,
   mailLoadErrors: [],
@@ -85,7 +89,10 @@ export const useUIStore = create<UIState>((set) => ({
     localStorage.setItem("zeny_right_panel_width", String(width));
     set({ rightPanelWidth: width });
   },
-  setAssistantPrivacyMode: (mode) => set({ assistantPrivacyMode: mode }),
+  setAssistantPrivacyMode: (mode) => {
+    localStorage.setItem("zeny_ai_privacy_mode", mode);
+    set({ assistantPrivacyMode: mode });
+  },
   setIsBrainConsoleOpen: (open) => set({ isBrainConsoleOpen: open }),
   setSyncNotice: (notice) => set({ syncNotice: notice }),
   setMailLoadErrors: (errors) => set({ mailLoadErrors: errors }),

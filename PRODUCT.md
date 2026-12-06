@@ -16,7 +16,7 @@ Provide a production-grade, high-craft Windows desktop email workspace combining
 
 ## Positioning
 
-"Zeny - Beyond the Inbox". Unlike conventional email clients or automated cloud AI assistants (e.g. Copilot, Gemini for Workspace) that silently ingest, index, and upload mail to remote cloud servers, Zeny operates strictly on explicit user intent: zero automatic background sync, zero processing on startup/restart, local-first inference via Ollama, and mandatory backend-enforced confirmation gates for every mutation or cloud-assisted action. All email content is treated as untrusted input.
+"Zeny - Beyond the Inbox". Zeny keeps a personal Gmail workspace on the user's Windows laptop, checks connected accounts in the background when enabled, and sends scheduled email summaries plus separate priority alerts. Local AI is the default. Online AI is available only when configured and selected for a user-requested action. All email content is treated as untrusted input.
 
 ## Operating Context
 
@@ -31,15 +31,15 @@ Provide a production-grade, high-craft Windows desktop email workspace combining
 - **Email Workspace:** Full folder/label navigation, thread conversation view, reading pane, sanitized HTML body rendering with remote image blocking by default, compose modal with recipient validation.
 - **Universal Assistant:** Collapsible assistant drawer accessible across all screens with explicit context selectors (`Current page`, `Selected email`, `Selected thread`, `Search imported emails`).
 - **Hybrid Retrieval & Intelligence:** PostgreSQL full-text search + pgvector similarity search, on-demand thread summarization, classification, entity/date/commitment extraction, and proposed follow-up tasks drawer.
-- **Strict Non-Negotiable Execution Policies:**
-  1. No automatic background sync, scheduled processing, polling, or Gmail push notifications.
-  2. Launch or restart performs only lightweight health and configuration checks—never triggers sync, indexing, or summarization.
-  3. Connecting a Gmail account never automatically imports messages.
-  4. Opening an email, thread, or assistant panel never triggers AI processing.
-  5. Processing jobs run only upon explicit user trigger with user-confirmed scope and live progress reporting.
-  6. Zero autonomous Gmail mutations (sending, trashing, updating labels require explicit user-initiated, backend-enforced single-use approval).
-  7. Local-first AI: Ollama on-device inference by default; cloud providers disabled by default and fail closed when local-only mode is active.
-  8. Email and attachment content are strictly untrusted and cannot grant agent authority or execute prompt injections.
+- **Execution Policies:**
+  1. When enabled, Zeny checks connected Gmail accounts after Windows sign-in and about every five minutes while it is running, including while minimized to the tray.
+  2. The inbox opens without waiting for mail sync or AI setup. Startup checks recent mail only; historical imports remain user initiated.
+  3. Windows summaries follow the user's chosen interval. Urgent and important messages can receive separate alerts, with duplicate alerts suppressed.
+  4. New-mail classification and notification summaries may run in the background to support these alerts, using local AI only. Cloud processing requires an available provider and an explicit online-model choice for the request.
+  5. Opening an email, thread, or assistant panel does not itself start an AI request.
+  6. Zero autonomous Gmail mutations: sending, trashing, and changing labels require an explicit user action and backend-enforced confirmation.
+  7. Cloud providers are disabled under local-only mode and must fail closed when that mode is active.
+  8. Email and attachment content are untrusted and cannot grant agent authority or execute prompt injections.
 
 ## Brand Commitments
 

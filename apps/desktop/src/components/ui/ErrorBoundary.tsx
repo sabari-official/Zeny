@@ -44,7 +44,7 @@ export class ErrorBoundary extends Component<Props, State> {
             {this.props.fallbackTitle || "Unable to render this view"}
           </h3>
           <p className="text-xs text-muted-foreground mt-1 max-w-md">
-            {this.state.error?.message || "An unexpected rendering error occurred while loading this component."}
+            Something went wrong while opening this part of Zeny. Try again. If it keeps happening, close and reopen the app.
           </p>
           <button
             type="button"
@@ -52,7 +52,7 @@ export class ErrorBoundary extends Component<Props, State> {
             className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-primary text-primary-foreground text-xs font-semibold hover:opacity-90 transition-opacity shadow-xs cursor-pointer"
           >
             <RotateCw className="w-3.5 h-3.5" />
-            <span>Reload Component</span>
+            <span>Try again</span>
           </button>
         </div>
       );

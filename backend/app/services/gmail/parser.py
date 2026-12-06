@@ -16,25 +16,54 @@ MAX_FILENAME_LEN = 255
 
 # Allowed HTML tags for rendering email bodies safely
 ALLOWED_TAGS = [
-    "a", "abbr", "b", "blockquote", "br", "code", "div", "em", "h1", "h2", "h3",
-    "h4", "h5", "h6", "hr", "i", "img", "li", "ol", "p", "pre", "small", "span", "strong",
-    "style", "sub", "sup", "table", "tbody", "td", "th", "thead", "tr", "u", "ul",
+    "a",
+    "abbr",
+    "b",
+    "blockquote",
+    "br",
+    "code",
+    "div",
+    "em",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "hr",
+    "i",
+    "img",
+    "li",
+    "ol",
+    "p",
+    "pre",
+    "small",
+    "span",
+    "strong",
+    "sub",
+    "sup",
+    "table",
+    "tbody",
+    "td",
+    "th",
+    "thead",
+    "tr",
+    "u",
+    "ul",
 ]
 
 # Allowed attributes per tag
 ALLOWED_ATTRIBUTES = {
     "a": ["href", "title", "target", "rel"],
-    "img": ["src", "alt", "title", "width", "height", "style"],
-    "td": ["colspan", "rowspan", "align", "style", "valign", "width"],
-    "th": ["colspan", "rowspan", "align", "style", "valign", "width"],
-    "table": ["width", "border", "cellpadding", "cellspacing", "style", "align"],
-    "div": ["class", "style", "align"],
-    "span": ["class", "style"],
-    "p": ["class", "style", "align"],
+    "img": ["src", "alt", "title", "width", "height"],
+    "td": ["colspan", "rowspan", "align", "valign", "width"],
+    "th": ["colspan", "rowspan", "align", "valign", "width"],
+    "table": ["width", "border", "cellpadding", "cellspacing", "align"],
+    "div": ["class", "align"],
+    "span": ["class"],
+    "p": ["class", "align"],
     "style": ["type"],
 }
-
-
 def _set_target_and_rel(
     attrs: MutableMapping[tuple[str | None, str], str],
     new: bool = False,
@@ -42,6 +71,13 @@ def _set_target_and_rel(
     attrs[(None, "rel")] = "noopener noreferrer"
     attrs[(None, "target")] = "_blank"
     return attrs
+
+
+def _allowed_email_attribute(tag: str, name: str, value: str, *, allow_remote_images: bool) -> bool:
+    """Apply the per-tag allowlist and block remote image loads by default."""
+    if tag == "img" and name == "src" and not allow_remote_images:
+        return False
+    return name in ALLOWED_ATTRIBUTES.get(tag, [])
 
 
 def sanitize_email_html(raw_html: str, allow_remote_images: bool = False) -> str:
@@ -57,7 +93,12 @@ def sanitize_email_html(raw_html: str, allow_remote_images: bool = False) -> str
     cleaned: str = bleach.clean(
         raw_html,
         tags=ALLOWED_TAGS,
-        attributes=ALLOWED_ATTRIBUTES,
+        attributes=lambda tag, name, value: _allowed_email_attribute(
+            tag,
+            name,
+            value,
+            allow_remote_images=allow_remote_images,
+        ),
         protocols=["http", "https", "mailto"],
         strip=True,
     )
@@ -141,12 +182,14 @@ def parse_gmail_payload(payload: dict[str, Any]) -> dict[str, Any]:
             size = body.get("size", 0)
             if not isinstance(size, int) or size < 0:
                 size = 0
-            attachments.append({
-                "gmail_attachment_id": str(body.get("attachmentId", "")),
-                "filename": sanitized_name,
-                "mime_type": mime_type,
-                "size_bytes": size,
-            })
+            attachments.append(
+                {
+                    "gmail_attachment_id": str(body.get("attachmentId", "")),
+                    "filename": sanitized_name,
+                    "mime_type": mime_type,
+                    "size_bytes": size,
+                }
+            )
         elif mime_type == "text/plain" and data and not body_text:
             decoded = decode_base64_payload(data)
             if len(decoded) > MAX_BODY_CHARS:

@@ -31,8 +31,7 @@ class LoopbackSecurityMiddleware(BaseHTTPMiddleware):
         supplied_request_id = request.headers.get("x-request-id", "")
         request_id = (
             supplied_request_id
-            if len(supplied_request_id) <= 128
-            and re.fullmatch(r"[A-Za-z0-9._:-]+", supplied_request_id)
+            if len(supplied_request_id) <= 128 and re.fullmatch(r"[A-Za-z0-9._:-]+", supplied_request_id)
             else str(uuid.uuid4())
         )
         request.state.request_id = request_id
@@ -46,9 +45,7 @@ class LoopbackSecurityMiddleware(BaseHTTPMiddleware):
         if not is_loopback and settings.app_env != "test":
             return await app_error_handler(
                 request,
-                ForbiddenError(
-                    f"Access rejected: client '{client_host}' is not a local loopback interface"
-                ),
+                ForbiddenError(f"Access rejected: client '{client_host}' is not a local loopback interface"),
             )
 
         if settings.app_env != "test":
@@ -62,9 +59,7 @@ class LoopbackSecurityMiddleware(BaseHTTPMiddleware):
             if host_header not in allowed_hosts:
                 return await app_error_handler(
                     request,
-                    ForbiddenError(
-                        "Access rejected: Host header is not an approved loopback authority"
-                    ),
+                    ForbiddenError("Access rejected: Host header is not an approved loopback authority"),
                 )
 
         # 2. Origin header verification
@@ -79,9 +74,7 @@ class LoopbackSecurityMiddleware(BaseHTTPMiddleware):
         path = request.url.path
         if path.startswith("/api/") and path not in EXEMPT_PATHS:
             session_token = request.headers.get("x-session-token")
-            if not session_token or not hmac.compare_digest(
-                session_token, settings.local_api_session_secret
-            ):
+            if not session_token or not hmac.compare_digest(session_token, settings.local_api_session_secret):
                 return await app_error_handler(
                     request,
                     UnauthorizedError("Missing or invalid X-Session-Token header"),
@@ -105,13 +98,7 @@ def _is_allowed_origin(origin: str) -> bool:
     """Compare parsed origin components; never accept lookalike host prefixes."""
     try:
         parsed = urlsplit(origin)
-        if (
-            parsed.username
-            or parsed.password
-            or parsed.path not in ("", "/")
-            or parsed.query
-            or parsed.fragment
-        ):
+        if parsed.username or parsed.password or parsed.path not in ("", "/") or parsed.query or parsed.fragment:
             return False
         host = (parsed.hostname or "").lower()
         port = parsed.port

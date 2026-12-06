@@ -1,3 +1,4 @@
+import re
 from dataclasses import dataclass
 from typing import Literal
 
@@ -85,7 +86,28 @@ MODEL_REGISTRY: dict[str, ModelCapability] = {
 
 def get_model_capability(identifier: str) -> ModelCapability | None:
     """Retrieves capability specifications for a requested model."""
-    return MODEL_REGISTRY.get(identifier)
+    registered = MODEL_REGISTRY.get(identifier)
+    if registered is not None:
+        return registered
+    # Ollama can host models outside the small built-in recommendations list.
+    # Treat unknown, well-formed Ollama identifiers as local; never infer that
+    # an unregistered name is a cloud provider. Cloud models must be registered.
+    if (
+        not identifier
+        or identifier.endswith(":cloud")
+        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,99}", identifier)
+    ):
+        return None
+    supports_embeddings = "embed" in identifier.casefold()
+    return ModelCapability(
+        identifier=identifier,
+        provider="ollama",
+        is_local=True,
+        context_window=8192,
+        supports_embeddings=supports_embeddings,
+        supports_structured_json=not supports_embeddings,
+        recommended_hardware="Ollama model available on this laptop",
+    )
 
 
 def list_registered_models(local_only: bool = True) -> list[ModelCapability]:

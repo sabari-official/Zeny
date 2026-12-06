@@ -11,8 +11,8 @@ import {
   Check,
   Sun,
   Moon,
+  Keyboard,
 } from "lucide-react";
-import { WindowControls } from "./WindowControls";
 
 interface HeaderProps {
   searchQuery: string;
@@ -38,6 +38,7 @@ export const Header: React.FC<HeaderProps> = ({
   onSelectFilter,
   onToggleSidebar,
   onOpenSettings,
+  onOpenShortcuts,
   onToggleTasks,
   onOpenAssistant,
   onManualSync,
@@ -52,11 +53,11 @@ export const Header: React.FC<HeaderProps> = ({
 
   const quickFilters = [
     { id: "all", label: "All Messages", desc: "Show complete inbox stream" },
-    { id: "urgent", label: "🚨 Important", desc: "High priority & time-sensitive emails" },
+    { id: "urgent", label: "🚨 Important", desc: "High priority & critical emails" },
     { id: "reply_soon", label: "💬 Needs Reply", desc: "Awaiting your response" },
-    { id: "action_req", label: "⚡ To-Do Items", desc: "Emails requiring tasks or steps" },
-    { id: "career", label: "💼 Work & Career", desc: "Recruiting, applications & updates" },
-    { id: "security", label: "🔒 Security & Alerts", desc: "Sign-in, 2FA & account notices" },
+    { id: "action_req", label: "⚡ To-Do Items", desc: "Tasks requiring action" },
+    { id: "career", label: "💼 Work & Career", desc: "Professional & project updates" },
+    { id: "security", label: "🔒 Security & Alerts", desc: "Authentication & alerts" },
   ];
 
   // Close filter dropdown on outside click
@@ -91,48 +92,52 @@ export const Header: React.FC<HeaderProps> = ({
   return (
     <header
       data-tauri-drag-region
-      className="h-14 px-4 flex items-center justify-between gap-4 bg-background border-b border-border select-none text-foreground transition-colors duration-200"
+      className="relative z-50 h-14 shrink-0 px-4 flex items-center justify-between gap-4 bg-background/95 backdrop-blur-md border-b border-border select-none text-foreground transition-colors duration-200"
     >
-      {/* Left: Navigation Toggle & Brand */}
-      <div className="flex items-center gap-3 min-w-[240px] shrink-0">
+      {/* Left: Sidebar Toggle + Brand Identity */}
+      <div className="flex items-center gap-3 min-w-[200px] shrink-0">
         <button
           type="button"
           onClick={onToggleSidebar}
-          className="p-2 rounded-xl hover:bg-accent text-muted-foreground hover:text-foreground transition-colors"
-          title="Toggle navigation sidebar"
+          className="p-2 rounded-xl hover:bg-muted text-muted-foreground hover:text-foreground active:scale-95 transition-all"
+          title="Toggle sidebar"
           aria-label="Toggle navigation drawer"
         >
           <Menu className="w-5 h-5" />
         </button>
 
-        {/* Zeny Brand Identity - Prominent Logo & ZENY Name Only */}
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5">
           <div className="w-10 h-10 rounded-xl bg-card border border-border shadow-2xs flex items-center justify-center p-1">
             <img
               src="/zeny-icon.png"
               alt="ZENY"
-              className="w-8 h-8 object-contain drop-shadow-xs select-none"
+              className="w-8 h-8 object-contain select-none"
             />
           </div>
-          <span className="text-xl font-black tracking-tight text-foreground font-sans">
-            ZENY
-          </span>
+          <div className="flex flex-col">
+            <span className="text-base font-black tracking-tight text-foreground font-sans leading-none">
+              ZENY
+            </span>
+            <span className="text-[10px] font-medium text-muted-foreground tracking-wide">
+              Your email, in order
+            </span>
+          </div>
         </div>
       </div>
 
-      {/* Center: ONE Clean, Spacious Search Bar */}
-      <div className="flex-1 max-w-2xl mx-auto flex items-center justify-center relative">
-        <div className="relative flex items-center w-full bg-muted/40 hover:bg-muted/60 focus-within:bg-card focus-within:ring-2 focus-within:ring-primary/20 focus-within:border-primary focus-within:shadow-md rounded-full px-4 py-2.5 transition-all border border-border/80">
-          <Search className="w-4 h-4 text-muted-foreground shrink-0 mr-3" />
+      {/* Center: Command Palette Styled Search Bar */}
+      <div className="flex-1 max-w-xl mx-auto flex items-center justify-center relative">
+        <div className="relative flex items-center w-full bg-card hover:bg-card/90 focus-within:ring-2 focus-within:ring-primary/25 focus-within:border-primary rounded-2xl px-3.5 py-2 transition-all border border-border shadow-2xs">
+          <Search className="w-4 h-4 text-muted-foreground shrink-0 mr-2.5" />
 
-          {/* Active Filter Pill inside Search Bar if active */}
+          {/* Active Filter Pill inside Search Bar */}
           {isCustomFilterActive && (
-            <div className="flex items-center gap-1 bg-primary/10 text-primary text-[11px] font-semibold px-2 py-0.5 rounded-full mr-2 shrink-0 border border-primary/20">
+            <div className="flex items-center gap-1 bg-primary text-primary-foreground text-[10px] font-bold px-2 py-0.5 rounded-lg mr-2 shrink-0 shadow-2xs">
               <span>{activeFilterObj?.label}</span>
               <button
                 type="button"
                 onClick={() => onSelectFilter?.("all")}
-                className="hover:text-destructive rounded-full"
+                className="hover:opacity-75 rounded-full ml-0.5"
                 title="Remove filter"
                 aria-label="Remove filter"
               >
@@ -147,8 +152,8 @@ export const Header: React.FC<HeaderProps> = ({
             type="text"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Search messages, topics, senders... (/ to search)"
-            className="w-full bg-transparent border-none outline-none text-xs text-foreground placeholder:text-muted-foreground"
+            placeholder="Search email and reminders… (Ctrl+K)"
+            className="w-full bg-transparent border-none outline-none text-xs text-foreground placeholder:text-muted-foreground/80 font-normal"
             aria-label="Search unified mail"
           />
 
@@ -157,7 +162,7 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 type="button"
                 onClick={() => onSearchChange("")}
-                className="p-1 rounded-full hover:bg-accent text-muted-foreground hover:text-foreground transition-colors"
+                className="p-1 rounded-md hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
                 title="Clear search query"
                 aria-label="Clear search query"
               >
@@ -165,34 +170,33 @@ export const Header: React.FC<HeaderProps> = ({
               </button>
             )}
 
-            {/* Ctrl+K shortcut badge */}
-            <span className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded bg-muted text-[10px] font-mono text-muted-foreground border border-border">
+            <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded-md bg-muted text-[10px] font-mono text-muted-foreground border border-border shadow-2xs">
               Ctrl+K
-            </span>
+            </kbd>
 
-            {/* Filter Toggle Button */}
+            {/* Quick Filter Menu Trigger */}
             <div className="relative" ref={filterDropdownRef}>
               <button
                 type="button"
                 onClick={() => setIsFilterMenuOpen(!isFilterMenuOpen)}
-                className={`p-1.5 rounded-full transition-colors relative ${
+                className={`p-1.5 rounded-lg transition-all active:scale-95 relative ${
                   isCustomFilterActive
-                    ? "bg-primary text-primary-foreground hover:bg-primary/90"
-                    : "hover:bg-accent text-muted-foreground hover:text-foreground"
+                    ? "bg-primary text-primary-foreground"
+                    : "hover:bg-muted text-muted-foreground hover:text-foreground"
                 }`}
                 title="Filter options"
                 aria-label="Filter options"
               >
                 <SlidersHorizontal className="w-3.5 h-3.5" />
                 {isCustomFilterActive && (
-                  <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-500 border border-card" />
+                  <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-500 ring-2 ring-card" />
                 )}
               </button>
 
-              {/* Filter Options Dropdown Popover */}
+              {/* Filter Dropdown */}
               {isFilterMenuOpen && (
-                <div className="absolute right-0 top-full mt-2 w-64 bg-card rounded-xl shadow-xl border border-border py-2 z-50 animate-in fade-in slide-in-from-top-1 duration-150">
-                  <div className="px-3 py-1.5 border-b border-border text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
+                <div className="absolute right-0 top-full mt-2 w-64 bg-card rounded-2xl shadow-elevation-3 border border-border py-2 z-50 animate-kinetic-scale">
+                  <div className="px-3 py-1.5 border-b border-border text-[10px] font-bold text-muted-foreground uppercase tracking-wider">
                     Quick Filter Messages
                   </div>
                   <div className="py-1">
@@ -206,9 +210,9 @@ export const Header: React.FC<HeaderProps> = ({
                             onSelectFilter?.(qf.id);
                             setIsFilterMenuOpen(false);
                           }}
-                          className={`w-full px-3 py-2 text-left flex items-center justify-between text-xs hover:bg-accent transition-colors ${
+                          className={`w-full px-3 py-2 text-left flex items-center justify-between text-xs hover:bg-muted/70 transition-colors ${
                             isSelected
-                              ? "bg-primary/10 text-primary font-semibold"
+                              ? "bg-primary/10 text-primary font-bold"
                               : "text-foreground"
                           }`}
                         >
@@ -228,75 +232,87 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
       </div>
 
-      {/* Right Controls: Theme Toggle + AI Assistant + Tasks + Sync + Settings + Window Controls */}
-      <div className="flex items-center gap-2 min-w-[200px] justify-end shrink-0" data-tauri-drag-region="false">
-        {/* 🌓 Theme Toggle */}
+      {/* Right Controls: Theme Toggle + Shortcuts + AI Assistant + Tasks + Sync + Settings */}
+      <div className="flex items-center gap-1.5 min-w-[200px] justify-end shrink-0" data-tauri-drag-region="false">
+        {/* Theme Inversion Switcher */}
         <button
           type="button"
           onClick={onToggleTheme}
-          className="p-2 rounded-xl hover:bg-accent text-muted-foreground hover:text-foreground transition-all"
-          title={theme === "dark" ? "Switch to Light Theme" : "Switch to Dark Theme"}
-          aria-label={theme === "dark" ? "Switch to Light Theme" : "Switch to Dark Theme"}
+          className="p-2 rounded-xl hover:bg-muted text-muted-foreground hover:text-foreground active:scale-95 transition-all border border-transparent hover:border-border"
+          title={theme === "dark" ? "Switch to light appearance" : "Switch to dark appearance"}
+          aria-label={theme === "dark" ? "Switch to light appearance" : "Switch to dark appearance"}
+          aria-pressed={theme === "dark"}
         >
           {theme === "dark" ? (
-            <Sun className="w-4 h-4 text-amber-400 rotate-0 transition-transform duration-300 hover:rotate-45" />
+            <Sun className="w-4 h-4 text-amber-300 transition-transform duration-300 hover:rotate-45" />
           ) : (
-            <Moon className="w-4 h-4 text-indigo-500 rotate-0 transition-transform duration-300 hover:-rotate-12" />
+            <Moon className="w-4 h-4 text-foreground transition-transform duration-300 hover:-rotate-12" />
           )}
         </button>
 
-        {/* 🤖 AI Assistant */}
+        {/* Keyboard Shortcuts Trigger */}
+        {onOpenShortcuts && (
+          <button
+            type="button"
+            onClick={onOpenShortcuts}
+            className="p-2 rounded-xl hover:bg-muted text-muted-foreground hover:text-foreground active:scale-95 transition-all border border-transparent hover:border-border hidden md:inline-flex"
+            title="Keyboard Shortcuts (?)"
+            aria-label="Keyboard Shortcuts"
+          >
+            <Keyboard className="w-4 h-4" />
+          </button>
+        )}
+
+        {/* Zendaya AI Assistant Button */}
         <button
           type="button"
           onClick={onOpenAssistant}
-          className="p-2 rounded-xl hover:bg-primary/10 text-muted-foreground hover:text-primary transition-colors"
-          title="Ask Zendaya"
-          aria-label="Open Zendaya"
+          className="px-2.5 py-1.5 rounded-xl bg-primary/10 hover:bg-primary/15 text-primary border border-primary/20 flex items-center gap-1.5 text-xs font-semibold active:scale-95 transition-all shadow-2xs"
+          title="Open Zendaya AI Workspace"
+          aria-label="Open Zendaya AI"
         >
-          <Bot className="w-4 h-4" />
+          <Bot className="w-3.5 h-3.5" />
+          <span className="hidden lg:inline">Zendaya</span>
         </button>
 
-        {/* ✦ Action Items */}
+        {/* Action Items Trigger */}
         <button
           type="button"
           onClick={onToggleTasks}
-          className="p-2 rounded-xl hover:bg-primary/10 text-muted-foreground hover:text-primary transition-colors relative"
+          className="p-2 rounded-xl hover:bg-muted text-muted-foreground hover:text-foreground active:scale-95 transition-all relative border border-transparent hover:border-border"
           title="Action Items & Follow-ups"
-          aria-label="AI Action Items"
+          aria-label="Action Items"
         >
           <Sparkles className="w-4 h-4" />
           {pendingTasksCount > 0 && (
-            <span className="absolute -top-0.5 -right-0.5 w-4 h-4 rounded-full bg-destructive text-destructive-foreground text-[9px] font-bold flex items-center justify-center shadow-xs">
+            <span className="absolute -top-0.5 -right-0.5 w-4 h-4 rounded-full bg-amber-500 text-white text-[9px] font-bold flex items-center justify-center shadow-xs">
               {pendingTasksCount}
             </span>
           )}
         </button>
 
-        {/* 🔄 Sync Now */}
+        {/* Manual Mailbox Sync */}
         <button
           type="button"
           onClick={onManualSync}
           disabled={isSyncing}
-          className="p-2 rounded-xl hover:bg-accent text-muted-foreground hover:text-foreground transition-colors disabled:opacity-50"
-          title="Check for New Mail Now"
-          aria-label="Sync Now"
+          className="p-2 rounded-xl hover:bg-muted text-muted-foreground hover:text-foreground active:scale-95 transition-all disabled:opacity-50 border border-transparent hover:border-border"
+          title="Sync Mailboxes Now"
+          aria-label="Sync Mailboxes"
         >
           <RefreshCw className={`w-4 h-4 ${isSyncing ? "animate-spin text-primary" : ""}`} />
         </button>
 
-        {/* ⚙️ Settings */}
+        {/* In-Workspace Brain Console & Settings Trigger */}
         <button
           type="button"
           onClick={onOpenSettings}
-          className="p-2 rounded-xl hover:bg-accent text-muted-foreground hover:text-foreground transition-colors"
-          title="Settings & Accounts"
-          aria-label="Open Settings"
+          className="p-2 rounded-xl hover:bg-muted text-muted-foreground hover:text-foreground active:scale-95 transition-all border border-transparent hover:border-border"
+          title="Settings"
+          aria-label="Open settings"
         >
           <Settings className="w-4 h-4" />
         </button>
-
-        {/* Custom Window Controls (Frameless Titlebar) */}
-        <WindowControls />
       </div>
     </header>
   );

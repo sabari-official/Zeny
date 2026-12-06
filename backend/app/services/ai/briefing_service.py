@@ -4,11 +4,12 @@ Synthesizes unread messages, urgent communications, and upcoming deadlines
 into an actionable executive summary for the user upon startup or on-demand.
 """
 
+import asyncio
 import json
 import re
+import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
-import uuid
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,14 +19,17 @@ from backend.app.models.account import GmailAccount
 from backend.app.models.email import Email
 from backend.app.models.tasks import ActionItem
 from backend.app.observability.logging import get_logger
+from backend.app.services.ai.capability_registry import get_model_capability
 from backend.app.services.ai.email_intelligence import EmailIntelligenceService
+from backend.app.services.ai.model_assignments import get_assigned_model
 from backend.app.services.ai.model_router import ModelRouter
 from backend.app.services.ai.ollama_adapter import OllamaService
 
 logger = get_logger("zeny.ai.briefing")
 
 BRIEFING_SYSTEM_PROMPT = """You are an elite executive chief of staff.
-Your job is to read recent emails and pending tasks, and produce a concise, high-value Executive Morning Briefing in strict JSON format.
+Your job is to read recent emails and pending tasks, then produce a concise
+Executive Morning Briefing in strict JSON format.
 
 JSON Schema:
 {
@@ -47,7 +51,8 @@ JSON Schema:
   ]
 }
 
-Return ONLY valid JSON. Keep summaries crisp, professional, and actionable. Maximum 3 key priorities and 3 financial updates.
+Return only valid JSON. Keep summaries crisp and actionable. Limit the output to
+3 key priorities and 3 financial updates.
 """
 
 
@@ -72,7 +77,7 @@ class BriefingService:
         if not account_ids:
             return {
                 "generated_at": datetime.now(UTC).isoformat(),
-                "daily_tldr": "No active accounts connected. Connect an account to receive executive briefings.",
+                "daily_tldr": "No active accounts connected. Connect one to receive briefings.",
                 "key_priorities": [],
                 "action_items": [],
                 "financial_updates": [],
@@ -117,23 +122,24 @@ class BriefingService:
         if not emails and not tasks:
             return {
                 "generated_at": datetime.now(UTC).isoformat(),
-                "daily_tldr": "Inbox zero! No unread messages or pending action items in the last 72 hours.",
+                "daily_tldr": "No unread messages or pending action items in the last 72 hours.",
                 "key_priorities": [],
                 "action_items": [],
                 "financial_updates": [],
                 "unread_count": 0,
             }
 
-        # Prepare digest payload for LLM
+        # Prepare bounded digest payload so small local models reply fast.
         email_summaries = []
-        for e in emails[:15]:
+        for e in emails[:8]:
             email_summaries.append(
-                f"- [ID: {e.id}] From: {e.from_name or e.from_address} | Subject: {e.subject or '(No Subject)'} | "
-                f"Urgent: {e.is_urgent} | Needs Reply: {e.needs_reply_soon} | Snippet: {e.snippet or ''}"
+                f"- [ID: {e.id}] From: {e.from_name or e.from_address} | "
+                f"Subject: {e.subject or '(No Subject)'} | Urgent: {e.is_urgent} | "
+                f"Needs Reply: {e.needs_reply_soon} | Snippet: {e.snippet or ''}"
             )
 
         prompt_content = (
-            f"Here are the recent messages in the user's inbox:\n"
+            "Here are the recent messages in the user's inbox:\n"
             + "\n".join(email_summaries)
             + f"\n\nTotal Unread Messages: {unread_count}\nPending Action Tasks: {len(tasks)}"
         )
@@ -153,15 +159,27 @@ class BriefingService:
         if not cloud_available and not ollama_available:
             return cls._heuristic_briefing(emails, tasks, unread_count)
 
-        model_to_use = "gemini-flash-latest" if cloud_available else settings.ollama_chat_model
+        assigned_model = get_assigned_model("assistant_model")
+        assigned_capability = get_model_capability(assigned_model)
+        model_to_use = assigned_model
+        if assigned_capability is None or (not assigned_capability.is_local and not cloud_available):
+            model_to_use = settings.ollama_chat_model
+
+        using_local_model = assigned_capability is None or assigned_capability.is_local or not cloud_available
+        if using_local_model and OllamaService.is_busy():
+            logger.info("briefing_local_model_busy_using_heuristic")
+            return cls._heuristic_briefing(emails, tasks, unread_count)
 
         try:
-            raw_json = await ModelRouter.route_chat_query(
-                user_id=settings.local_profile_id,
-                messages=messages,
-                requested_model=model_to_use,
-                task_type="executive_briefing",
-                session=session,
+            raw_json = await asyncio.wait_for(
+                ModelRouter.route_chat_query(
+                    user_id=settings.local_profile_id,
+                    messages=messages,
+                    requested_model=model_to_use,
+                    task_type="executive_briefing",
+                    session=session,
+                ),
+                timeout=18.0,
             )
 
             # Strip code fences and find JSON
@@ -200,26 +218,37 @@ class BriefingService:
 
         for e in emails:
             if (e.is_urgent or e.needs_reply_soon or e.is_action_required) and len(priorities) < 3:
-                priorities.append({
-                    "email_id": str(e.id),
-                    "sender": e.from_name or e.from_address,
-                    "subject": e.subject or "(No Subject)",
-                    "action_summary": e.ai_intent or e.snippet or "Action needed on this conversation.",
-                })
-            if (e.ai_category == "finance_and_billing" or any(k in (e.subject or "").lower() for k in ["invoice", "receipt", "payment", "bill"])) and len(financial) < 3:
+                priorities.append(
+                    {
+                        "email_id": str(e.id),
+                        "sender": e.from_name or e.from_address,
+                        "subject": e.subject or "(No Subject)",
+                        "action_summary": e.ai_intent or e.snippet or "Action needed on this conversation.",
+                    }
+                )
+            if (
+                e.ai_category == "finance_and_billing"
+                or any(k in (e.subject or "").lower() for k in ["invoice", "receipt", "payment", "bill"])
+            ) and len(financial) < 3:
                 # Extract currency amount if present
                 full_fin_text = f"{e.subject or ''} {e.snippet or ''}"
-                amt_match = re.search(r"([$€£₹]\s*[\d,]+(?:\.\d{2})?|[\d,]+(?:\.\d{2})?\s*(?:USD|EUR|INR|GBP))", full_fin_text, re.IGNORECASE)
+                amt_match = re.search(
+                    r"([$€£₹]\s*[\d,]+(?:\.\d{2})?|[\d,]+(?:\.\d{2})?\s*(?:USD|EUR|INR|GBP))",
+                    full_fin_text,
+                    re.IGNORECASE,
+                )
                 amount_str = f"Amount: {amt_match.group(0)}" if amt_match else "Payment / Invoice notice"
-                financial.append({
-                    "email_id": str(e.id),
-                    "subject": e.subject or "Billing update",
-                    "amount_or_details": f"{amount_str} — {e.snippet or 'Statement received'}",
-                })
+                financial.append(
+                    {
+                        "email_id": str(e.id),
+                        "subject": e.subject or "Billing update",
+                        "amount_or_details": f"{amount_str} — {e.snippet or 'Statement received'}",
+                    }
+                )
 
         return {
             "generated_at": datetime.now(UTC).isoformat(),
-            "daily_tldr": f"You have {unread_count} unread message(s) and {len(tasks)} pending task(s) awaiting your review.",
+            "daily_tldr": (f"You have {unread_count} unread messages and {len(tasks)} pending tasks awaiting review."),
             "key_priorities": priorities,
             "action_items": [
                 {
@@ -233,4 +262,3 @@ class BriefingService:
             "financial_updates": financial,
             "unread_count": unread_count,
         }
-

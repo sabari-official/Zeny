@@ -10,6 +10,8 @@ from backend.app.core.config import settings
 from backend.app.core.errors import NotFoundError, PolicyViolationError
 from backend.app.db.session import get_db
 from backend.app.models.account import GmailAccount
+from backend.app.services.ai.capability_registry import get_model_capability
+from backend.app.services.ai.model_assignments import resolve_feature_model
 from backend.app.services.assistant.engine import AssistantEngine
 
 router = APIRouter(prefix="/assistant", tags=["Assistant"])
@@ -36,6 +38,7 @@ class AssistantQueryRequest(BaseModel):
     context: AssistantQueryContext
     history: list[AssistantChatMessage] = Field(default_factory=list)
     privacy_mode: Literal["local_only", "cloud_allowed"] = "local_only"
+    model_identifier: str | None = Field(default=None, max_length=100)
 
 
 class SourceReference(BaseModel):
@@ -73,9 +76,7 @@ async def query_assistant(
     Enforces local_only policy independently of client parameters.
     """
     if settings.ai_privacy_mode == "local_only" and payload.privacy_mode == "cloud_allowed":
-        raise PolicyViolationError(
-            "System is strictly configured in local_only mode. Cloud inference is disabled."
-        )
+        raise PolicyViolationError("System is strictly configured in local_only mode. Cloud inference is disabled.")
 
     account_ids = list(dict.fromkeys(payload.context.account_ids))
     if not account_ids:
@@ -96,13 +97,21 @@ async def query_assistant(
     if len(accounts) != len(set(account_ids)):
         raise NotFoundError("One or more selected accounts are unavailable.")
 
-    model_to_use = settings.ollama_chat_model
     if payload.privacy_mode == "cloud_allowed":
         if settings.ai_privacy_mode != "cloud_allowed":
-            raise PolicyViolationError(
-                "System is strictly configured in local_only mode. Cloud inference is disabled."
-            )
-        model_to_use = "gemini-2.5-flash"
+            raise PolicyViolationError("System is strictly configured in local_only mode. Cloud inference is disabled.")
+    model_to_use = resolve_feature_model(
+        "assistant_model",
+        requested_model=payload.model_identifier,
+        privacy_mode=payload.privacy_mode,
+    )
+    capability = get_model_capability(model_to_use)
+    if capability is None or capability.supports_embeddings:
+        raise PolicyViolationError("Choose a writing model in Settings.")
+    if not capability.is_local and (
+        settings.ai_privacy_mode != "cloud_allowed" or payload.privacy_mode != "cloud_allowed"
+    ):
+        raise PolicyViolationError("This online model needs online AI enabled for this request.")
 
     result = await AssistantEngine.process_query(
         session=db,

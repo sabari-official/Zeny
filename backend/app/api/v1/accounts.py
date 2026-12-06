@@ -1,4 +1,5 @@
 import uuid
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, status
@@ -8,15 +9,48 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.config import settings
 from backend.app.core.errors import AppError, ForbiddenError, NotFoundError, PolicyViolationError
+from backend.app.core.keyring_vault import KeyringVault
 from backend.app.db.repositories.job_repository import JobRepository
 from backend.app.db.session import get_db
-from backend.app.models.account import GmailAccount, OAuthCredential
+from backend.app.models.account import GmailAccount, OAuthCredential, SyncCheckpoint
 from backend.app.observability.logging import get_logger
-from backend.app.core.keyring_vault import KeyringVault
 from backend.app.services.gmail.auth import decrypt_secret, revoke_google_token
 
 router = APIRouter(prefix="/accounts", tags=["Accounts"])
 logger = get_logger("api.accounts")
+
+
+def _sync_failure_code(error: Exception) -> str:
+    """Return a useful, non-sensitive category for mailbox sync failures."""
+    if isinstance(error, AppError):
+        if error.code in {"GMAIL_AUTH_REFRESH_FAILED", "POLICY_VIOLATION"}:
+            return error.code
+
+    response = getattr(error, "resp", None)
+    status_code = getattr(response, "status", None)
+    if status_code == 401:
+        return "GMAIL_AUTH_REFRESH_FAILED"
+    if status_code == 403:
+        return "GMAIL_PERMISSION_DENIED"
+    if status_code == 429:
+        return "GMAIL_RATE_LIMITED"
+    if isinstance(status_code, int) and status_code >= 500:
+        return "GMAIL_TEMPORARILY_UNAVAILABLE"
+    if isinstance(error, (TimeoutError, ConnectionError)):
+        return "NETWORK_ERROR"
+    return "SYNC_FAILED"
+
+
+def _sync_failure_message(error_code: str) -> str:
+    messages = {
+        "GMAIL_AUTH_REFRESH_FAILED": "Gmail sign-in has expired. Reconnect this account, then check again.",
+        "POLICY_VIOLATION": "Gmail access needs attention. Reconnect this account and allow mail access.",
+        "GMAIL_PERMISSION_DENIED": "Google denied mail access. Reconnect this account and allow the requested access.",
+        "GMAIL_RATE_LIMITED": "Google is limiting requests for now. Zeny will retry later.",
+        "GMAIL_TEMPORARILY_UNAVAILABLE": "Google is temporarily unavailable. Zeny will retry later.",
+        "NETWORK_ERROR": "Zeny could not reach Gmail. Check your internet connection and try again.",
+    }
+    return messages.get(error_code, "The mail check could not finish. Select Check now to retry.")
 
 
 class AccountResponse(BaseModel):
@@ -33,6 +67,10 @@ class CredentialsStatusResponse(BaseModel):
     client_id: str | None
     accounts_count: int
     accounts: list[AccountResponse]
+
+
+class OAuthAuthorizationRequest(BaseModel):
+    include_send: bool = False
 
 
 class ConnectDirectRequest(BaseModel):
@@ -84,9 +122,7 @@ async def get_credentials_status(
 
             with open(raw_path, encoding="utf-8") as f:
                 data = json.load(f)
-                client_id = data.get("installed", {}).get("client_id") or data.get("web", {}).get(
-                    "client_id"
-                )
+                client_id = data.get("installed", {}).get("client_id") or data.get("web", {}).get("client_id")
         except Exception:
             pass
 
@@ -109,11 +145,7 @@ async def get_credentials_status(
             )
         )
 
-    masked_cid = (
-        f"{client_id[:8]}••••••••{client_id[-8:]}"
-        if client_id and len(client_id) > 16
-        else client_id
-    )
+    masked_cid = f"{client_id[:8]}••••••••{client_id[-8:]}" if client_id and len(client_id) > 16 else client_id
 
     return CredentialsStatusResponse(
         google_oauth_configured=configured,
@@ -127,9 +159,7 @@ async def get_credentials_status(
 @router.post("/connect_direct", response_model=AccountResponse)
 async def connect_direct_account() -> AccountResponse:
     """Refuse unverified account registration; Google OAuth must verify ownership."""
-    raise ForbiddenError(
-        "Direct Gmail registration is disabled. Connect an account through Google OAuth."
-    )
+    raise ForbiddenError("Direct Gmail registration is disabled. Connect an account through Google OAuth.")
 
 
 @router.post("/update_credentials_path")
@@ -158,23 +188,21 @@ async def update_credentials_path(payload: UpdateCredentialsPathRequest) -> dict
     except PolicyViolationError:
         raise
     except Exception as exc:
-        raise PolicyViolationError(f"OAuth credentials configuration file contains invalid JSON: {type(exc).__name__}") from exc
+        raise PolicyViolationError(
+            f"OAuth credentials configuration file contains invalid JSON: {type(exc).__name__}"
+        ) from exc
 
     if not isinstance(data, dict):
         raise PolicyViolationError("OAuth credentials JSON root must be an object.")
 
     app_type_config = data.get("installed") or data.get("web")
     if not isinstance(app_type_config, dict):
-        raise PolicyViolationError(
-            "OAuth credentials JSON must contain an 'installed' or 'web' client application configuration."
-        )
+        raise PolicyViolationError("OAuth credentials JSON must contain an 'installed' or 'web' client configuration.")
 
     client_id = app_type_config.get("client_id")
     client_secret = app_type_config.get("client_secret")
     if not client_id or not client_secret:
-        raise PolicyViolationError(
-            "OAuth credentials JSON must contain both 'client_id' and 'client_secret'."
-        )
+        raise PolicyViolationError("OAuth credentials JSON must contain both 'client_id' and 'client_secret'.")
 
     settings.google_oauth_client_config_path = p
     try:
@@ -214,12 +242,16 @@ async def list_accounts(db: AsyncSession = Depends(get_db)) -> list[AccountRespo
 
 @router.post("/authorize_oauth")
 async def start_oauth_flow_and_authorize(
+    payload: OAuthAuthorizationRequest | None = None,
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
     """Connects a Gmail account. Import remains a separate explicit action."""
     from backend.app.services.gmail.sync_service import authorize_account_flow
 
-    res = await authorize_account_flow(db=db)
+    res = await authorize_account_flow(
+        db=db,
+        include_send=bool(payload and payload.include_send),
+    )
     try:
         from backend.app.services.audit.audit_service import record_audit_event
 
@@ -247,12 +279,11 @@ async def sync_all_accounts_endpoint(
     )
     res = await db.execute(stmt)
     active_accs = res.scalars().all()
+
     from backend.app.services.gmail.sync_service import (
-        fetch_and_ingest_messages,
         fetch_and_ingest_historical_batch,
+        fetch_and_ingest_messages,
     )
-    from backend.app.models.email import Email
-    from sqlalchemy import func
 
     results = []
     for acc in active_accs:
@@ -265,7 +296,7 @@ async def sync_all_accounts_endpoint(
             # 1. Forward sync for new messages
             forward_count = await fetch_and_ingest_messages(db=db, account_id=acc.id, max_results=50)
 
-            # 2. Continuous historical backfill: ingest next batch of historical emails (up to 500 per sync)
+            # 2. Backfill the next batch of up to 500 historical messages.
             backfill_count = 0
             chk_stmt = select(SyncCheckpoint).where(SyncCheckpoint.gmail_account_id == acc.id)
             chk_res = await db.execute(chk_stmt)
@@ -306,6 +337,73 @@ async def sync_all_accounts_endpoint(
     return {"results": results}
 
 
+@router.post("/notifications_sync")
+async def sync_accounts_for_notifications(
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """Fetch only recent messages for scheduled desktop email notifications."""
+    stmt = select(GmailAccount).where(
+        GmailAccount.profile_id == settings.local_profile_id,
+        GmailAccount.status == "active",
+    )
+    result = await db.execute(stmt)
+    active_accounts = result.scalars().all()
+
+    from backend.app.services.gmail.sync_service import fetch_and_ingest_messages
+
+    outcomes: list[dict[str, Any]] = []
+    account_targets = [(account.id, account.email_address) for account in active_accounts]
+    for account_id, account_email in account_targets:
+        credentials = await db.scalar(
+            select(OAuthCredential).where(OAuthCredential.gmail_account_id == account_id)
+        )
+        if credentials is None:
+            outcomes.append({"account_id": str(account_id), "status": "needs_oauth"})
+            continue
+        try:
+            count = await fetch_and_ingest_messages(db=db, account_id=account_id, max_results=50)
+        except Exception as error:
+            error_code = _sync_failure_code(error)
+            logger.warning(
+                "notification_sync_failed",
+                error_type=type(error).__name__,
+                error_code=error_code,
+                provider_status=getattr(getattr(error, "resp", None), "status", None),
+            )
+            try:
+                await db.rollback()
+                checkpoint = await db.scalar(
+                    select(SyncCheckpoint).where(SyncCheckpoint.gmail_account_id == account_id)
+                )
+                attempted_at = datetime.now(UTC)
+                if checkpoint is None:
+                    checkpoint = SyncCheckpoint(
+                        gmail_account_id=account_id,
+                        last_attempt_at=attempted_at,
+                        last_error_code=error_code,
+                    )
+                    db.add(checkpoint)
+                else:
+                    checkpoint.last_attempt_at = attempted_at
+                    checkpoint.last_error_code = error_code
+                await db.commit()
+            except Exception:
+                await db.rollback()
+            outcomes.append(
+                {
+                    "account_id": str(account_id),
+                    "email": account_email,
+                    "status": "error",
+                    "error_code": error_code,
+                    "message": _sync_failure_message(error_code),
+                }
+            )
+        else:
+            outcomes.append({"account_id": str(account_id), "email": account_email, "status": "synced", "count": count})
+
+    return {"results": outcomes}
+
+
 @router.post("/deep_sync_all")
 async def deep_sync_all_accounts_endpoint(
     db: AsyncSession = Depends(get_db),
@@ -327,9 +425,7 @@ async def deep_sync_all_accounts_endpoint(
             results.append({"email": acc.email_address, "status": "needs_oauth"})
             continue
         try:
-            count = await fetch_and_ingest_historical_batch(
-                db=db, account_id=acc.id, max_pages=20, page_size=100
-            )
+            count = await fetch_and_ingest_historical_batch(db=db, account_id=acc.id, max_pages=20, page_size=100)
             results.append({"email": acc.email_address, "status": "synced", "count": count})
         except Exception as err:
             logger.warning("account_deep_sync_failed", error_type=type(err).__name__, error=str(err))
@@ -367,10 +463,12 @@ async def disconnect_account(
     token_to_revoke = ""
     if cred:
         try:
-            refresh_token = KeyringVault.retrieve_token(account_id, fallback_encrypted=cred.encrypted_refresh_token, decrypt_func=decrypt_secret)
-            access_token = (
-                decrypt_secret(cred.encrypted_access_token) if cred.encrypted_access_token else ""
+            refresh_token = KeyringVault.retrieve_token(
+                account_id,
+                fallback_encrypted=cred.encrypted_refresh_token,
+                decrypt_func=decrypt_secret,
             )
+            access_token = decrypt_secret(cred.encrypted_access_token) if cred.encrypted_access_token else ""
             token_to_revoke = refresh_token or access_token
             KeyringVault.delete_token(account_id)
         except Exception as exc:
@@ -480,25 +578,66 @@ async def create_sync_job(
 
     # A repeated idempotency key returns the prior result without repeating provider work.
     if created:
+        import time
+
         from backend.app.services.gmail.sync_service import fetch_and_ingest_messages
 
-        job = await job_repo.update_job_status(job.id, "running")
+        target_account_id = account.id
+        target_account_email = account.email_address
+        sync_job_id = job.id
+        job = await job_repo.update_job_status(sync_job_id, "running")
+        start_time = time.monotonic()
         try:
-            await fetch_and_ingest_messages(db=db, account_id=account.id, max_results=100)
-            job = await job_repo.update_job_status(job.id, "completed")
-        except Exception as err:
-            logger.warning("account_sync_failed", error_type=type(err).__name__, error_message=str(err))
-            refresh_failed = isinstance(err, AppError) and err.code == "GMAIL_AUTH_REFRESH_FAILED"
-            job = await job_repo.update_job_status(
-                job.id,
-                "failed",
-                safe_error_message=(
-                    "Gmail authorization expired. Reconnect this account and try again."
-                    if refresh_failed
-                    else "Manual sync failed. Check the connection and retry."
-                ),
-                safe_error_code="GMAIL_AUTH_REFRESH_FAILED" if refresh_failed else "SYNC_FAILED",
+            count = await fetch_and_ingest_messages(
+                db=db,
+                account_id=target_account_id,
+                max_results=100,
+                job_id=sync_job_id,
             )
+            elapsed_ms = int((time.monotonic() - start_time) * 1000)
+            job.progress_current = count
+            scope = dict(job.scope_json or {})
+            scope["account_email"] = target_account_email
+            scope["emails_fetched"] = count
+            scope["duration_ms"] = elapsed_ms
+            scope["operation_title"] = "Incremental Mail Sync"
+            job.scope_json = scope
+            await db.commit()
+            job = await job_repo.update_job_status(sync_job_id, "completed")
+        except Exception as err:
+            error_code = _sync_failure_code(err)
+            error_message = _sync_failure_message(error_code)
+            logger.warning(
+                "account_sync_failed",
+                error_type=type(err).__name__,
+                error_code=error_code,
+                provider_status=getattr(getattr(err, "resp", None), "status", None),
+            )
+            await db.rollback()
+            job = await job_repo.update_job_status(
+                sync_job_id,
+                "failed",
+                safe_error_message=error_message,
+                safe_error_code=error_code,
+            )
+            try:
+                checkpoint = await db.scalar(
+                    select(SyncCheckpoint).where(SyncCheckpoint.gmail_account_id == target_account_id)
+                )
+                attempted_at = datetime.now(UTC)
+                if checkpoint is None:
+                    checkpoint = SyncCheckpoint(
+                        gmail_account_id=target_account_id,
+                        last_attempt_at=attempted_at,
+                        last_error_code=error_code,
+                    )
+                    db.add(checkpoint)
+                else:
+                    checkpoint.last_attempt_at = attempted_at
+                    checkpoint.last_error_code = error_code
+                await db.commit()
+            except Exception:
+                await db.rollback()
 
     return JobCreatedResponse(
         job_id=str(job.id),

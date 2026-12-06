@@ -34,6 +34,7 @@ async def test_update_credentials_path_validation(
 ) -> None:
     """Verifies that update_credentials_path strictly validates file type, structure, and required keys."""
     import json
+
     from backend.app.core.config import settings
 
     orig_path = settings.google_oauth_client_config_path
@@ -102,14 +103,16 @@ async def test_update_credentials_path_validation(
         # 6. Valid Google OAuth Client Secret JSON -> 200
         valid_json = tmp_path / "client_secret.json"
         valid_json.write_text(
-            json.dumps({
-                "installed": {
-                    "client_id": "test-client-id.apps.googleusercontent.com",
-                    "client_secret": "test-secret-value",
-                    "auth_uri": "https://accounts.google.com/o/oauth2/auth",
-                    "token_uri": "https://oauth2.googleapis.com/token",
+            json.dumps(
+                {
+                    "installed": {
+                        "client_id": "test-client-id.apps.googleusercontent.com",
+                        "client_secret": "test-secret-value",
+                        "auth_uri": "https://accounts.google.com/o/oauth2/auth",
+                        "token_uri": "https://oauth2.googleapis.com/token",
+                    }
                 }
-            }),
+            ),
             encoding="utf-8",
         )
         res = await client.post(
@@ -197,9 +200,7 @@ async def test_manual_sync_without_oauth_creates_no_orphan_job(
     )
     assert response.status_code == 400
     assert "Authorize this Gmail account" in response.json()["error"]["message"]
-    jobs = await db_session.scalars(
-        select(ProcessingJob).where(ProcessingJob.gmail_account_id == account.id)
-    )
+    jobs = await db_session.scalars(select(ProcessingJob).where(ProcessingJob.gmail_account_id == account.id))
     assert list(jobs) == []
 
 
@@ -240,9 +241,7 @@ async def test_manual_sync_persists_completion_state(
     )
     assert response.status_code == 200
     assert response.json()["status"] == "completed"
-    job = await db_session.scalar(
-        select(ProcessingJob).where(ProcessingJob.id == response.json()["job_id"])
-    )
+    job = await db_session.scalar(select(ProcessingJob).where(ProcessingJob.id == response.json()["job_id"]))
     assert job is not None
     assert job.status == "completed"
     assert job.finished_at is not None
@@ -255,6 +254,53 @@ async def test_manual_sync_persists_completion_state(
     assert retry.json()["job_id"] == response.json()["job_id"]
     assert retry.json()["status"] == "completed"
     assert sync_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_notification_sync_fetches_recent_mail_without_historical_backfill(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from backend.app.core.config import settings
+    from backend.app.services.gmail import sync_service
+
+    user = AppUser(email="notification_sync_user@test.com")
+    db_session.add(user)
+    await db_session.flush()
+    account = GmailAccount(
+        user_id=user.id,
+        profile_id=settings.local_profile_id,
+        email_address="notification_sync@gmail.com",
+        status="active",
+    )
+    account_without_credentials = GmailAccount(
+        user_id=user.id,
+        profile_id=settings.local_profile_id,
+        email_address="not_authorized@gmail.com",
+        status="active",
+    )
+    db_session.add_all([account, account_without_credentials])
+    await db_session.flush()
+    db_session.add(OAuthCredential(gmail_account_id=account.id, encrypted_refresh_token="encrypted"))
+    await db_session.commit()
+
+    sync_arguments: list[dict[str, object]] = []
+
+    async def fake_sync(**kwargs: object) -> int:
+        sync_arguments.append(kwargs)
+        return 2
+
+    monkeypatch.setattr(sync_service, "fetch_and_ingest_messages", fake_sync)
+    response = await client.post("/api/v1/accounts/notifications_sync", headers=auth_headers)
+
+    assert response.status_code == 200
+    results = {item["account_id"]: item for item in response.json()["results"]}
+    assert results[str(account.id)] == {"account_id": str(account.id), "status": "synced", "count": 2}
+    assert results[str(account_without_credentials.id)]["status"] == "needs_oauth"
+    assert len(sync_arguments) == 1
+    assert sync_arguments[0]["max_results"] == 50
 
 
 @pytest.mark.asyncio
@@ -313,9 +359,7 @@ async def test_manual_sync_failure_records_safe_error_only(
     assert response.status_code == 200
     assert response.json()["status"] == "failed"
     assert "leaked-token-value" not in response.text
-    job = await db_session.scalar(
-        select(ProcessingJob).where(ProcessingJob.id == response.json()["job_id"])
-    )
+    job = await db_session.scalar(select(ProcessingJob).where(ProcessingJob.id == response.json()["job_id"]))
     assert job is not None
     assert job.status == "failed"
     assert job.safe_error_code == expected_code

@@ -64,18 +64,21 @@ async def ingest_email_record(
             thread.subject_normalized = subject.strip()
 
     # 2. Check if email already exists
-    email_stmt = select(Email).where(
-        Email.gmail_account_id == account_id,
-        Email.gmail_message_id == gmail_message_id,
-    ).options(selectinload(Email.recipients), selectinload(Email.attachments))
+    email_stmt = (
+        select(Email)
+        .where(
+            Email.gmail_account_id == account_id,
+            Email.gmail_message_id == gmail_message_id,
+        )
+        .options(selectinload(Email.recipients), selectinload(Email.attachments))
+    )
     email_res = await session.execute(email_stmt)
     existing_email = email_res.scalar_one_or_none()
 
-    content_hash = compute_content_hash(
-        from_address, subject, body_text, internal_date.isoformat()
-    )
+    content_hash = compute_content_hash(from_address, subject, body_text, internal_date.isoformat())
 
     from backend.app.services.ai.email_intelligence import EmailIntelligenceService
+
     intel = EmailIntelligenceService._heuristic_fallback(
         subject=subject,
         from_address=from_address,
@@ -127,6 +130,7 @@ async def ingest_email_record(
         if not existing_email.ai_enriched_at:
             try:
                 from backend.app.services.ai.enrichment_worker import enqueue_email_for_enrichment
+
                 enqueue_email_for_enrichment(existing_email.id)
             except Exception:
                 pass
@@ -209,6 +213,7 @@ async def ingest_email_record(
 
     try:
         from backend.app.services.ai.enrichment_worker import enqueue_email_for_enrichment
+
         enqueue_email_for_enrichment(new_email.id)
     except Exception:
         pass

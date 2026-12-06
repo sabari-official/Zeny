@@ -5,7 +5,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.config import settings
@@ -100,9 +100,7 @@ class ActionApprovalEngine:
 
         Verifies that payload hash matches exactly, not expired, and still pending.
         """
-        stmt = select(ActionApproval).where(
-            ActionApproval.id == approval_id, ActionApproval.user_id == user_id
-        )
+        stmt = select(ActionApproval).where(ActionApproval.id == approval_id, ActionApproval.user_id == user_id)
         res = await self.session.execute(stmt)
         approval = res.scalar_one_or_none()
         if not approval:
@@ -164,9 +162,7 @@ class ActionApprovalEngine:
         FR-ACT-001 enforces: Gmail mutations disabled by default.
         FR-ACT-002 enforces: Single-use, exact payload hash match, non-expired.
         """
-        stmt = select(ActionApproval).where(
-            ActionApproval.id == approval_id, ActionApproval.user_id == user_id
-        )
+        stmt = select(ActionApproval).where(ActionApproval.id == approval_id, ActionApproval.user_id == user_id)
         res = await self.session.execute(stmt)
         approval = res.scalar_one_or_none()
         if not approval:
@@ -197,10 +193,27 @@ class ActionApprovalEngine:
                 status_code=400,
             )
 
-        # Strict policy enforcement: FR-ACT-001 mutations disabled by default
-        # Unless mutations are explicitly authorized in future scope, fail-safe.
-        approval.status = "consumed"
-        approval.consumed_at = now
+        # Compare-and-set consumption prevents concurrent requests from replaying
+        # one approval, including on SQLite where SELECT FOR UPDATE is ignored.
+        consume_stmt = (
+            update(ActionApproval)
+            .where(
+                ActionApproval.id == approval_id,
+                ActionApproval.user_id == user_id,
+                ActionApproval.status == "approved",
+                ActionApproval.payload_hash == expected_hash,
+                ActionApproval.expires_at > now,
+            )
+            .values(status="consumed", consumed_at=now)
+        )
+        consume_result = await self.session.execute(consume_stmt.execution_options(synchronize_session=False))
+        if consume_result.rowcount != 1:
+            await self.session.rollback()
+            raise AppError(
+                "INVALID_APPROVAL_STATE",
+                "Approval has expired, changed, or has already been used.",
+                status_code=409,
+            )
 
         audit = AuditEvent(
             profile_id=settings.local_profile_id,

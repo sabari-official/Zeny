@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.core.config import settings
 from backend.app.core.errors import PolicyViolationError
 from backend.app.services.ai.model_router import ModelRouter
+from backend.app.services.ai.ollama_adapter import OllamaService
 
 
 @pytest.mark.asyncio
@@ -55,6 +56,27 @@ async def test_unknown_model_is_rejected_before_any_provider_call(
         )
 
     assert called is False
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "https://ollama.example.com:11434",
+        "http://192.168.1.20:11434",
+        "http://localhost.evil.example:11434",
+    ],
+)
+def test_ollama_rejects_nonlocal_endpoints(endpoint: str) -> None:
+    with pytest.raises(PolicyViolationError, match="running on this device"):
+        OllamaService._validate_local_endpoint(endpoint)
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    ["http://127.0.0.1:11434", "http://localhost:11434", "http://[::1]:11434"],
+)
+def test_ollama_accepts_loopback_endpoints(endpoint: str) -> None:
+    OllamaService._validate_local_endpoint(endpoint)
 
 
 @pytest.mark.asyncio

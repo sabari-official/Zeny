@@ -7,7 +7,6 @@ Checks:
 4. Linear Alembic migration integrity.
 """
 
-import os
 import sys
 from pathlib import Path
 
@@ -15,10 +14,11 @@ from pathlib import Path
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT_DIR))
 
-from alembic.config import Config
-from alembic.script import ScriptDirectory
-from sqlalchemy import create_engine, text
-from backend.app.core.config import settings
+from alembic.config import Config  # noqa: E402
+from alembic.script import ScriptDirectory  # noqa: E402
+from sqlalchemy import create_engine, text  # noqa: E402
+
+from backend.app.core.config import settings  # noqa: E402
 
 
 def verify_alembic_chain() -> tuple[bool, str]:
@@ -68,7 +68,8 @@ def verify_database_connection() -> tuple[bool, str]:
                 if not vector_check:
                     return (
                         True,
-                        "Connected to PostgreSQL. Note: 'vector' extension is not yet enabled; run migration a82d3e11f421.",
+                        "Connected to PostgreSQL. The 'vector' extension is missing; "
+                        "run migration a82d3e11f421.",
                     )
                 return True, "Connected to PostgreSQL with pgvector extension enabled."
             else:
@@ -105,4 +106,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
-

@@ -6,8 +6,9 @@ Provides seamless fallback to encrypted token column if OS keyring is unavailabl
 """
 
 import uuid
+
 from backend.app.observability.logging import get_logger
-from backend.app.services.gmail.auth import decrypt_secret, encrypt_secret
+from backend.app.services.gmail.auth import decrypt_secret
 
 logger = get_logger("core.keyring_vault")
 
@@ -23,6 +24,7 @@ class KeyringVault:
         acc_key = str(account_id)
         try:
             import keyring
+
             keyring.set_password(SERVICE_NAME, acc_key, refresh_token)
             logger.info("keyring_token_stored", account_id=acc_key)
         except Exception as e:
@@ -42,6 +44,7 @@ class KeyringVault:
         acc_key = str(account_id)
         try:
             import keyring
+
             token = keyring.get_password(SERVICE_NAME, acc_key)
             if token and token.strip():
                 return token.strip()
@@ -59,6 +62,7 @@ class KeyringVault:
         acc_key = str(account_id)
         try:
             import keyring
+
             keyring.delete_password(SERVICE_NAME, acc_key)
             logger.info("keyring_token_deleted", account_id=acc_key)
         except Exception:

@@ -54,6 +54,4 @@ class ActionApproval(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    status: Mapped[str] = mapped_column(
-        String(50), default="pending"
-    )  # pending, approved, consumed, rejected, expired
+    status: Mapped[str] = mapped_column(String(50), default="pending")  # pending, approved, consumed, rejected, expired

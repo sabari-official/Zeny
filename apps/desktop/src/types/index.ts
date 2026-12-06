@@ -119,7 +119,7 @@ export interface AssistantActionProposal {
   id: string;
   action_type: "create_task" | "draft_reply" | "search_mailbox";
   title: string;
-  payload: Record<string, any>;
+  payload: Record<string, unknown>;
   status?: "proposed" | "executed";
 }
 

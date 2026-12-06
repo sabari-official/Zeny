@@ -7,11 +7,11 @@ in the secure application data directory with encrypted or scoped access.
 
 import asyncio
 import base64
+import re
+import uuid
 from functools import partial
 from pathlib import Path, PurePath
-import re
 from typing import Any
-import uuid
 
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
@@ -63,19 +63,13 @@ def get_safe_attachment_cache_path(attachment_id: uuid.UUID | str, filename: str
 
 async def get_account_gmail_credentials(account_id: uuid.UUID, db: AsyncSession) -> Credentials:
     """Constructs authenticated Google Credentials for an account using secure local vault."""
-    cred = await db.scalar(
-        select(OAuthCredential).where(OAuthCredential.gmail_account_id == account_id)
-    )
+    cred = await db.scalar(select(OAuthCredential).where(OAuthCredential.gmail_account_id == account_id))
     if not cred or not cred.encrypted_refresh_token:
         raise NotFoundError("Account credentials unavailable for attachment retrieval.")
 
     client_id, client_secret = _load_client_credentials()
-    refresh_token = KeyringVault.retrieve_token(
-        account_id, fallback_encrypted=cred.encrypted_refresh_token
-    )
-    access_token = (
-        decrypt_secret(cred.encrypted_access_token) if cred.encrypted_access_token else None
-    )
+    refresh_token = KeyringVault.retrieve_token(account_id, fallback_encrypted=cred.encrypted_refresh_token)
+    access_token = decrypt_secret(cred.encrypted_access_token) if cred.encrypted_access_token else None
 
     return Credentials(
         token=access_token,
@@ -168,9 +162,7 @@ async def precache_attachments_for_email(
     Returns the count of newly cached attachments.
     """
     # Explicitly query attachments to prevent implicit lazy-loading MissingGreenlet errors
-    res = await db.scalars(
-        select(EmailAttachment).where(EmailAttachment.email_id == email.id)
-    )
+    res = await db.scalars(select(EmailAttachment).where(EmailAttachment.email_id == email.id))
     attachments = list(res.all())
 
     if not attachments:

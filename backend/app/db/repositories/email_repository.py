@@ -51,6 +51,7 @@ class EmailRepository:
             clean_q = re.sub(r"[^\w\s]", "", search_query.strip())
             if clean_q:
                 from backend.app.db.session import is_postgres, is_sqlite
+
                 words = [w for w in clean_q.split() if w]
                 try:
                     if is_sqlite() and words:
@@ -134,7 +135,7 @@ class EmailRepository:
         if is_uuid and parsed_uuid:
             condition = or_(EmailThread.id == parsed_uuid, EmailThread.gmail_thread_id == str(thread_id))
         else:
-            condition = (EmailThread.gmail_thread_id == str(thread_id))
+            condition = EmailThread.gmail_thread_id == str(thread_id)
 
         query = (
             select(EmailThread)

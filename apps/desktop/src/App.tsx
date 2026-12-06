@@ -1,4 +1,6 @@
 import React, { useState, useMemo, useEffect, useCallback, useRef } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { TitleBar } from "./components/layout/TitleBar";
 import { Header } from "./components/layout/Header";
 import { Sidebar } from "./components/layout/Sidebar";
 import { Toolbar } from "./components/layout/Toolbar";
@@ -9,13 +11,14 @@ import { KeyboardShortcutsModal } from "./components/layout/KeyboardShortcutsMod
 import { AssistantDrawer } from "./components/layout/AssistantDrawer";
 import { TasksDrawer, ActionItemUI } from "./components/layout/TasksDrawer";
 import { BrainConsoleView } from "./components/layout/BrainConsoleView";
-import { AuraIntroScreen } from "./components/layout/AuraIntroScreen";
 import { ExecutiveBriefing } from "./components/layout/ExecutiveBriefing";
 import { CompactDispatchWidget } from "./components/layout/CompactDispatchWidget";
 import {
   getDesktopLaunchMode,
   expandToFullDesktopWorkspace,
   dismissDesktopDispatch,
+  isTauriEnvironment,
+  startGmailAccountAuthorization,
 } from "./services/desktopService";
 import { EmailItem, AccountItem, AIClassificationMetadata, CategoryKey, SubcategoryKey } from "./types";
 import { classifyEmail, CATEGORY_DEFINITIONS } from "./services/classificationEngine";
@@ -24,6 +27,7 @@ import { useMailboxStore } from "./stores/mailboxStore";
 import { useAccountStore } from "./stores/accountStore";
 import { useUIStore } from "./stores/uiStore";
 import { RealtimeToast } from "./components/ui/RealtimeToast";
+import { EmailNotificationRunner } from "./services/EmailNotificationRunner";
 import { ErrorBoundary } from "./components/ui/ErrorBoundary";
 import { ArrowLeft } from "lucide-react";
 
@@ -130,12 +134,49 @@ export const App: React.FC = () => {
   // Local component state
   const [tasks, setTasks] = useState<ActionItemUI[]>([]);
   const [focusedEmailId, setFocusedEmailId] = useState<string | null>(null);
-  const [isIntroActive, setIsIntroActive] = useState(() => {
-    return !sessionStorage.getItem("zeny_intro_seen");
-  });
   const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
   const [isDispatchOnlyMode, setIsDispatchOnlyMode] = useState(false);
+  const [isBackendReady, setIsBackendReady] = useState(false);
+  const [isConnectingAccount, setIsConnectingAccount] = useState(false);
   const latestLoadId = useRef(0);
+  const startupRetryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const startupRetryCount = useRef(0);
+
+  useEffect(() => {
+    document.getElementById("startup-splash")?.remove();
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    let pollTimer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = Date.now() + 45_000;
+    setIsLoading(true);
+
+    const pollReady = async () => {
+      try {
+        const res = await secureFetch<{ ready: boolean }>("/ready");
+        if (!active) return;
+        if (res.ok && res.data?.ready) {
+          setIsBackendReady(true);
+          return;
+        }
+      } catch {
+        // Keep waiting until the local backend finishes starting or the deadline expires.
+      }
+      if (!active) return;
+      if (Date.now() >= deadline) {
+        setIsBackendReady(true);
+        return;
+      }
+      pollTimer = window.setTimeout(pollReady, 500);
+    };
+
+    void pollReady();
+    return () => {
+      active = false;
+      if (pollTimer) window.clearTimeout(pollTimer);
+    };
+  }, [setIsLoading]);
 
   useEffect(() => {
     void getDesktopLaunchMode().then((mode) => {
@@ -144,10 +185,6 @@ export const App: React.FC = () => {
       }
     });
   }, []);
-
-  useEffect(() => {
-    document.documentElement.classList.toggle("dark", theme === "dark");
-  }, [theme]);
 
   useEffect(() => {
     const timeout = window.setTimeout(() => {
@@ -159,19 +196,31 @@ export const App: React.FC = () => {
 
   // Load persisted accounts, mail and task records from the backend.
   const loadData = useCallback(async (isSilent = false) => {
+    if (startupRetryTimer.current) {
+      window.clearTimeout(startupRetryTimer.current);
+      startupRetryTimer.current = null;
+    }
     const loadId = ++latestLoadId.current;
+    let scheduledStartupRetry = false;
     if (!isSilent && emails.length === 0) {
       setIsLoading(true);
     }
-    setMailLoadErrors([]);
     try {
       const accRes = await secureFetch<Array<{ id: string; email_address: string; status: string; granted_scopes?: string[] }>>("/accounts");
       if (loadId !== latestLoadId.current) return;
       if (!accRes.ok || !Array.isArray(accRes.data)) {
-        setAccounts([]);
-        setEmails([]);
-        setHasNextEmailPage(false);
-        setMailLoadErrors(["Gmail account list"]);
+        if (
+          (accRes.error?.code === "APP_SESSION_STARTING" || accRes.status === 503) &&
+          startupRetryCount.current < 10
+        ) {
+          startupRetryCount.current += 1;
+          scheduledStartupRetry = true;
+          startupRetryTimer.current = window.setTimeout(() => {
+            void loadData(isSilent);
+          }, 1500);
+          return;
+        }
+        setMailLoadErrors([accRes.error?.message || "Zeny couldn’t reach your Gmail accounts. Try again."]);
         return;
       }
       const loadedAccounts: AccountItem[] = (accRes.ok && Array.isArray(accRes.data) ? accRes.data : []).map(
@@ -184,13 +233,11 @@ export const App: React.FC = () => {
         })
       );
 
-      // Ensure active account is explicitly selected
+      // Account selection: empty string defaults to All Accounts (Unified)
       let currentAccountId = selectedAccountId;
-      if (!currentAccountId || !loadedAccounts.some((a) => a.id === currentAccountId)) {
-        if (loadedAccounts.length > 0) {
-          currentAccountId = loadedAccounts[0].id;
-          setSelectedAccountId(currentAccountId);
-        }
+      if (currentAccountId && !loadedAccounts.some((a) => a.id === currentAccountId)) {
+        currentAccountId = "";
+        setSelectedAccountId("");
       }
 
       const params = new URLSearchParams({
@@ -230,11 +277,25 @@ export const App: React.FC = () => {
 
       const retrievedEmails = emailsRes.ok && Array.isArray(emailsRes.data) ? emailsRes.data : [];
       if (!emailsRes.ok) {
-        setMailLoadErrors(["local mailbox query"]);
+        if (
+          (emailsRes.error?.code === "APP_SESSION_STARTING" || emailsRes.status === 503) &&
+          startupRetryCount.current < 10
+        ) {
+          startupRetryCount.current += 1;
+          scheduledStartupRetry = true;
+          startupRetryTimer.current = window.setTimeout(() => {
+            void loadData(isSilent);
+          }, 1500);
+          return;
+        }
+        setMailLoadErrors([emailsRes.error?.message || "Zeny couldn’t load your saved messages. Try again."]);
+      } else {
+        startupRetryCount.current = 0;
+        setMailLoadErrors([]);
       }
-      setHasNextEmailPage(retrievedEmails.length === EMAIL_PAGE_SIZE);
+      if (emailsRes.ok) setHasNextEmailPage(retrievedEmails.length === EMAIL_PAGE_SIZE);
 
-      if (retrievedEmails.length > 0) {
+      if (emailsRes.ok && retrievedEmails.length > 0) {
         const mappedEmails: EmailItem[] = retrievedEmails.map((item) => {
           const matchingAccount = loadedAccounts.find((a) => a.id === item.gmail_account_id);
           let classification: AIClassificationMetadata;
@@ -249,7 +310,7 @@ export const App: React.FC = () => {
               subcategory: subcatKey,
               subcategory_label: subcatLabel,
               intent: item.ai_intent || item.snippet || item.subject || "Incoming Message",
-              priority: (item.ai_priority as any) || "normal",
+              priority: item.ai_priority || "normal",
               action_status: item.is_action_required
                 ? "action_required"
                 : item.needs_reply_soon
@@ -291,29 +352,37 @@ export const App: React.FC = () => {
         });
 
         setEmails(mappedEmails);
-      } else {
+      } else if (emailsRes.ok) {
         setEmails([]);
       }
     } catch {
       if (loadId === latestLoadId.current) {
-        setMailLoadErrors(["local mail service"]);
+        setMailLoadErrors(["Zeny couldn’t reach your saved messages. Check the connection and try again."]);
       }
     } finally {
-      if (loadId === latestLoadId.current) setIsLoading(false);
+      if (loadId === latestLoadId.current && !scheduledStartupRetry) setIsLoading(false);
     }
   }, [emailOffset, emailSearchQuery, selectedAccountId]);
 
   useEffect(() => {
-    loadData();
-  }, [loadData]);
+    if (!isBackendReady) return;
+    void loadData();
+    return () => {
+      if (startupRetryTimer.current) {
+        window.clearTimeout(startupRetryTimer.current);
+        startupRetryTimer.current = null;
+      }
+    };
+  }, [isBackendReady, loadData]);
 
   // Periodic background sync: refresh inbox state seamlessly every 45s without full loader
   useEffect(() => {
+    if (!isBackendReady) return;
     const interval = window.setInterval(() => {
       void loadData(true);
     }, 45000);
     return () => window.clearInterval(interval);
-  }, [loadData]);
+  }, [isBackendReady, loadData]);
 
   // Scoped Emails based on selectedAccountId
   const scopedEmails = useMemo(() => {
@@ -342,7 +411,7 @@ export const App: React.FC = () => {
 
   // Filtered & Sorted emails
   const filteredEmails = useMemo(() => {
-    let result = scopedEmails.filter((email) => {
+    const result = scopedEmails.filter((email) => {
       const intel = email.classification;
 
       // 1. Sidebar view filter
@@ -449,7 +518,7 @@ export const App: React.FC = () => {
       }
     } catch {
       if (!silent) {
-        setSyncNotice({ kind: "error", message: "Sync could not complete. Check the local API and try again." });
+        setSyncNotice({ kind: "error", message: "Zeny couldn’t check for new mail. Try again in a moment." });
       }
     } finally {
       if (!silent) setIsSyncing(false);
@@ -617,7 +686,11 @@ export const App: React.FC = () => {
       initialTo: email.from_address,
       initialSubject: email.subject.startsWith("Re:") ? email.subject : `Re: ${email.subject}`,
       initialBody: draftText
-        ? `${draftText}\n\n---\nOn ${new Date(email.internal_date).toLocaleString()}, ${email.from_name} <${email.from_address}> wrote:\n> ${email.snippet || email.body_text || ""}`
+        ? `${draftText}\n\n---\nOn ${new Date(
+            email.internal_date && !email.internal_date.endsWith("Z") && !/[+-]\d{2}:?\d{2}$/.test(email.internal_date)
+              ? `${email.internal_date}Z`
+              : email.internal_date
+          ).toLocaleString()}, ${email.from_name} <${email.from_address}> wrote:\n> ${email.snippet || email.body_text || ""}`
         : "",
       contextEmailId: email.id,
       accountId: email.account_id,
@@ -881,6 +954,52 @@ export const App: React.FC = () => {
       }),
     });
     setIsAssistantOpen(false);
+    setIsBrainConsoleOpen(false);
+    setIsTasksOpen(false);
+  };
+
+  const openNotificationEmailRef = useRef(handleOpenAssistantSource);
+  openNotificationEmailRef.current = handleOpenAssistantSource;
+
+  useEffect(() => {
+    if (!isTauriEnvironment()) return;
+    const unlistenPromise = listen<{ email_id?: string | null; account_id?: string | null }>(
+      "zeny-open-email",
+      (event) => {
+        const emailId = event.payload?.email_id;
+        if (!emailId) return;
+        const targetAccountId =
+          event.payload?.account_id ||
+          accounts.find((acc) => acc.status === "active")?.id ||
+          accounts[0]?.id;
+        if (!targetAccountId) return;
+        void openNotificationEmailRef.current({
+          email_id: emailId,
+          account_id: targetAccountId,
+        });
+      },
+    );
+    return () => {
+      void unlistenPromise.then((unlisten) => unlisten());
+    };
+  }, [accounts]);
+
+  const handleConnectGmail = async () => {
+    if (isConnectingAccount) return;
+    setIsConnectingAccount(true);
+    setSyncNotice(null);
+    try {
+      const outcome = await startGmailAccountAuthorization();
+      setSyncNotice({
+        kind: outcome.ok ? "success" : "error",
+        message: outcome.message,
+      });
+      if (outcome.ok) {
+        await loadData();
+      }
+    } finally {
+      setIsConnectingAccount(false);
+    }
   };
 
   const handleExtractTasksFromEmail = async (email: EmailItem) => {
@@ -935,116 +1054,119 @@ export const App: React.FC = () => {
 
   if (isDispatchOnlyMode) {
     return (
-      <CompactDispatchWidget
-        onOpenWorkspace={(emailId) => {
-          setIsDispatchOnlyMode(false);
-          void expandToFullDesktopWorkspace();
-          if (emailId) {
-            setFocusedEmailId(emailId);
-          }
-        }}
-        onDismiss={() => {
-          void dismissDesktopDispatch();
-        }}
-      />
+      <>
+        <EmailNotificationRunner />
+        <CompactDispatchWidget
+          onOpenWorkspace={(emailId) => {
+            setIsDispatchOnlyMode(false);
+            void expandToFullDesktopWorkspace();
+            if (emailId) {
+              setFocusedEmailId(emailId);
+            }
+          }}
+          onDismiss={() => {
+            void dismissDesktopDispatch();
+          }}
+        />
+      </>
     );
   }
 
   return (
-    <div className="flex flex-col h-screen w-screen overflow-hidden bg-background text-foreground font-sans transition-colors duration-200">
-      {/* Startup Intro Sequence (Runs once per session) */}
-      {isIntroActive && (
-        <AuraIntroScreen
-          onComplete={() => {
-            sessionStorage.setItem("zeny_intro_seen", "true");
-            setIsIntroActive(false);
-            void loadData();
-          }}
-        />
+    <div
+      className="flex flex-col overflow-hidden bg-background text-foreground font-sans transition-colors duration-200"
+      style={{
+        width: "calc(100vw / var(--zeny-zoom, 1))",
+        height: "calc(100vh / var(--zeny-zoom, 1))",
+      }}
+    >
+      <EmailNotificationRunner />
+      {/* Tier 1: Dedicated Windows Native Title Bar (- o x) */}
+      <TitleBar />
+
+      {/* Top Header */}
+      <Header
+        searchQuery={searchQuery}
+        onSearchChange={setSearchQuery}
+        activeFilter={activeQuickFilter}
+        onSelectFilter={setActiveQuickFilter}
+        onToggleSidebar={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
+        onOpenSettings={() => setIsBrainConsoleOpen(true)}
+        onOpenShortcuts={() => setIsShortcutsOpen(true)}
+        onToggleTasks={() => setIsTasksOpen(!isTasksOpen)}
+        onOpenAssistant={() => setIsAssistantOpen(true)}
+        onManualSync={handleManualSync}
+        isSyncing={isSyncing}
+        pendingTasksCount={pendingTasksCount}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+      />
+
+      {/* Real-time Floating Notification Beacon (Zero Layout Shift) */}
+      <RealtimeToast notice={syncNotice} onDismiss={() => setSyncNotice(null)} />
+      {mailLoadErrors.length > 0 && (
+        <div
+          className="mx-3 mt-1 flex items-center justify-between gap-3 rounded-xl border border-amber-200 dark:border-amber-900/80 bg-amber-50 dark:bg-amber-950/70 px-4 py-2 text-sm text-amber-900 dark:text-amber-300 shadow-2xs"
+          role="alert"
+        >
+          <span>
+            {mailLoadErrors[0] || "Zeny couldn’t load your mail right now. Try again."}
+          </span>
+          <button
+            type="button"
+            onClick={() => void loadData()}
+            className="shrink-0 rounded-lg px-2 py-1 font-semibold hover:bg-amber-100 dark:hover:bg-amber-900/50"
+          >
+            Try again
+          </button>
+        </div>
       )}
 
-      {/* Full-Screen Settings View */}
-      {isBrainConsoleOpen ? (
-        <BrainConsoleView
-          onBackToMail={() => {
+      {/* Main Body */}
+      <div className="flex flex-1 overflow-hidden relative">
+        {/* Left Hierarchical Navigation Sidebar */}
+        <Sidebar
+          currentView={isBrainConsoleOpen ? "settings:brain" : currentView}
+          onSelectView={(view) => {
             setIsBrainConsoleOpen(false);
-            loadData();
+            setCurrentView(view);
+            setSelectedEmail(null);
           }}
-          onRefreshData={loadData}
-          onManualSync={handleManualSync}
-          onManualImport={() => setIsTasksOpen(true)}
-          isSyncing={isSyncing}
-          theme={theme}
-          onToggleTheme={toggleTheme}
+          accounts={accounts}
+          selectedAccountId={selectedAccountId}
+          onSelectAccount={(accId) => {
+            setIsBrainConsoleOpen(false);
+            setSelectedAccountId(accId);
+            setEmailOffset(0);
+            setSelectedEmail(null);
+          }}
+          onOpenCompose={handleOpenCompose}
+          unreadCount={unreadCount}
+          urgentCount={urgentCount}
+          replySoonCount={replySoonCount}
+          actionReqCount={actionReqCount}
+          isCollapsed={isSidebarCollapsed}
         />
-      ) : (
-        <>
-          {/* Top Header */}
-          <Header
-            searchQuery={searchQuery}
-            onSearchChange={setSearchQuery}
-            activeFilter={activeQuickFilter}
-            onSelectFilter={setActiveQuickFilter}
-            onToggleSidebar={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
-            onOpenSettings={() => setIsBrainConsoleOpen(true)}
-            onOpenShortcuts={() => setIsShortcutsOpen(true)}
-            onToggleTasks={() => setIsTasksOpen(!isTasksOpen)}
-            onOpenAssistant={() => setIsAssistantOpen(true)}
-            onManualSync={handleManualSync}
-            isSyncing={isSyncing}
-            pendingTasksCount={pendingTasksCount}
-            theme={theme}
-            onToggleTheme={toggleTheme}
-          />
 
-          {/* Real-time Floating Notification Beacon (Zero Layout Shift) */}
-          <RealtimeToast notice={syncNotice} onDismiss={() => setSyncNotice(null)} />
-          {mailLoadErrors.length > 0 && (
-            <div
-              className="mx-3 mt-1 flex items-center justify-between gap-3 rounded-xl border border-amber-200 dark:border-amber-900/80 bg-amber-50 dark:bg-amber-950/70 px-4 py-2 text-sm text-amber-900 dark:text-amber-300 shadow-2xs"
-              role="alert"
-            >
-              <span>
-                Mail could not be loaded for {mailLoadErrors.join(", ")}. Results from other accounts may be partial.
-              </span>
-              <button
-                type="button"
-                onClick={() => void loadData()}
-                className="shrink-0 rounded-lg px-2 py-1 font-semibold hover:bg-amber-100 dark:hover:bg-amber-900/50"
-              >
-                Retry load
-              </button>
+        {/* Center Canvas (In-Workspace Brain Console OR Reading Pane OR Email Stream) */}
+        <div className="flex-1 flex flex-col h-full bg-card rounded-2xl m-2 ml-0 shadow-2xs border border-border overflow-hidden transition-colors duration-200">
+          {isBrainConsoleOpen ? (
+            /* Embedded In-Workspace Brain Console View */
+            <div className="flex-1 flex flex-col h-full overflow-hidden animate-kinetic-fade">
+              <BrainConsoleView
+                onBackToMail={() => {
+                  setIsBrainConsoleOpen(false);
+                  loadData();
+                }}
+                onRefreshData={loadData}
+                onManualSync={handleManualSync}
+                onManualImport={() => setIsTasksOpen(true)}
+                isSyncing={isSyncing}
+                theme={theme}
+                onToggleTheme={toggleTheme}
+              />
             </div>
-          )}
-
-          {/* Main Body */}
-          <div className="flex flex-1 overflow-hidden relative">
-            {/* Left Hierarchical Navigation Sidebar */}
-            <Sidebar
-              currentView={currentView}
-              onSelectView={(view) => {
-                setCurrentView(view);
-                setSelectedEmail(null);
-              }}
-              accounts={accounts}
-              selectedAccountId={selectedAccountId}
-              onSelectAccount={(accId) => {
-                setSelectedAccountId(accId);
-                setEmailOffset(0);
-                setSelectedEmail(null);
-              }}
-              onOpenSettings={() => setIsBrainConsoleOpen(true)}
-              onOpenCompose={handleOpenCompose}
-              unreadCount={unreadCount}
-              urgentCount={urgentCount}
-              replySoonCount={replySoonCount}
-              actionReqCount={actionReqCount}
-              isCollapsed={isSidebarCollapsed}
-            />
-
-            {/* Center Canvas (Email Stream Table OR Reading Pane) */}
-            <div className="flex-1 flex flex-col h-full bg-card rounded-2xl m-2 ml-0 shadow-2xs border border-border overflow-hidden transition-colors duration-200">
-              {selectedEmail ? (
+          ) : selectedEmail ? (
                 /* Full Reading Pane View with Back Button */
                 <div className="flex-1 flex flex-col h-full overflow-hidden">
                   <div className="h-12 px-4 border-b border-border flex items-center gap-3 bg-card shrink-0">
@@ -1082,6 +1204,7 @@ export const App: React.FC = () => {
                       selectedAccountId={selectedAccountId}
                       onSelectEmailById={handleSelectEmailById}
                       onOpenTasks={() => setIsTasksOpen(true)}
+                      backendReady={isBackendReady}
                     />
                   </ErrorBoundary>
 
@@ -1092,6 +1215,13 @@ export const App: React.FC = () => {
                     isRefreshing={isSyncing}
                     sortBy={sortBy}
                     onSortChange={setSortBy}
+                    accounts={accounts}
+                    selectedAccountId={selectedAccountId}
+                    onSelectAccount={(accId) => {
+                      setSelectedAccountId(accId || "");
+                      setEmailOffset(0);
+                      setSelectedEmail(null);
+                    }}
                     pageNumber={Math.floor(emailOffset / EMAIL_PAGE_SIZE) + 1}
                     hasPreviousPage={emailOffset > 0}
                     hasNextPage={hasNextEmailPage}
@@ -1106,8 +1236,10 @@ export const App: React.FC = () => {
                       selectedEmailId={focusedEmailId}
                       onSelectEmail={handleSelectEmail}
                       hasAccount={accounts.length > 0}
-                      onOpenConnectAccount={() => setIsBrainConsoleOpen(true)}
-                      onRefresh={handleManualSync}
+                      isConnectingAccount={isConnectingAccount}
+                      hasLoadError={mailLoadErrors.length > 0}
+                      onOpenConnectAccount={() => void handleConnectGmail()}
+                      onRefresh={mailLoadErrors.length > 0 ? () => void loadData() : handleManualSync}
                       isLoading={isLoading}
                     />
                   </ErrorBoundary>
@@ -1152,10 +1284,12 @@ export const App: React.FC = () => {
               initialSubject={composeState.initialSubject}
               initialBody={composeState.initialBody}
               contextEmailId={composeState.contextEmailId}
+              privacyMode={assistantPrivacyMode}
+              onPrivacyModeChange={setAssistantPrivacyMode}
               onSendSuccess={() => {
                 setSyncNotice({
                   kind: "success",
-                  message: "Email transmitted successfully via Gmail API.",
+                  message: "Your message was sent.",
                 });
                 void loadData(true);
               }}
@@ -1166,8 +1300,6 @@ export const App: React.FC = () => {
               onClose={() => setIsShortcutsOpen(false)}
             />
           </div>
-        </>
-      )}
     </div>
   );
 };
