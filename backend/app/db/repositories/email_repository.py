@@ -19,24 +19,49 @@ class EmailRepository:
     def __init__(self, session: AsyncSession):
         self.session = session
 
-    async def list_emails(
+    async def list_emails_for_accounts(
         self,
-        account_id: uuid.UUID,
-        limit: int = 50,
+        account_ids: Sequence[uuid.UUID],
+        limit: int = 100,
         offset: int = 0,
         unread_only: bool = False,
+        read_only: bool = False,
+        urgent_only: bool = False,
+        reply_soon_only: bool = False,
+        action_required_only: bool = False,
+        ai_categories: Sequence[str] | None = None,
+        ai_subcategories: Sequence[str] | None = None,
         search_query: str | None = None,
     ) -> Sequence[Email]:
-        """Fetches paginated emails strictly scoped to the specified Gmail account."""
+        """Fetches paginated emails strictly scoped to the specified Gmail accounts."""
+        if not account_ids:
+            return []
+
         query = (
             select(Email)
-            .where(Email.gmail_account_id == account_id)
+            .where(Email.gmail_account_id.in_(account_ids))
             .order_by(Email.internal_date.desc())
-            .limit(min(limit, 100))
+            .limit(min(limit, 500))
             .offset(offset)
         )
         if unread_only:
             query = query.where(Email.is_unread.is_(True))
+        elif read_only:
+            query = query.where(Email.is_unread.is_(False))
+        if urgent_only:
+            query = query.where(Email.is_urgent.is_(True))
+        if reply_soon_only:
+            query = query.where(Email.needs_reply_soon.is_(True))
+        if action_required_only:
+            query = query.where(Email.is_action_required.is_(True))
+        if ai_categories is not None:
+            if not ai_categories:
+                return []
+            query = query.where(Email.ai_category.in_(ai_categories))
+        if ai_subcategories is not None:
+            if not ai_subcategories:
+                return []
+            query = query.where(Email.ai_subcategory.in_(ai_subcategories))
         if search_query:
             escaped = search_query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             pattern = f"%{escaped}%"
@@ -96,6 +121,35 @@ class EmailRepository:
 
         result = await self.session.execute(query)
         return result.scalars().all()
+
+    async def list_emails(
+        self,
+        account_id: uuid.UUID,
+        limit: int = 50,
+        offset: int = 0,
+        unread_only: bool = False,
+        read_only: bool = False,
+        urgent_only: bool = False,
+        reply_soon_only: bool = False,
+        action_required_only: bool = False,
+        ai_categories: Sequence[str] | None = None,
+        ai_subcategories: Sequence[str] | None = None,
+        search_query: str | None = None,
+    ) -> Sequence[Email]:
+        """Fetches paginated emails strictly scoped to the specified Gmail account."""
+        return await self.list_emails_for_accounts(
+            account_ids=[account_id],
+            limit=limit,
+            offset=offset,
+            unread_only=unread_only,
+            read_only=read_only,
+            urgent_only=urgent_only,
+            reply_soon_only=reply_soon_only,
+            action_required_only=action_required_only,
+            ai_categories=ai_categories,
+            ai_subcategories=ai_subcategories,
+            search_query=search_query,
+        )
 
     async def get_email_by_id(
         self,

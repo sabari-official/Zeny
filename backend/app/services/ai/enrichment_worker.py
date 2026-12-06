@@ -15,7 +15,7 @@ import uuid
 from datetime import UTC, datetime
 
 import psutil
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -24,7 +24,11 @@ from backend.app.db.session import async_session_maker
 from backend.app.models.ai import EmailEmbedding
 from backend.app.models.email import Email
 from backend.app.observability.logging import get_logger
-from backend.app.services.ai.email_intelligence import EmailIntelligenceService
+from backend.app.services.ai.email_intelligence import (
+    EmailIntelligenceService,
+    canonicalize_category,
+    normalize_subcategory_slug,
+)
 from backend.app.services.ai.model_assignments import get_assigned_model
 from backend.app.services.ai.ollama_adapter import OllamaService
 from backend.app.services.tasks.extractor import TaskExtractionService
@@ -151,6 +155,43 @@ async def _process_batch(
         if not emails:
             return
 
+        from backend.app.models.account import GmailAccount
+
+        categories_stmt = (
+            select(Email.ai_category)
+            .join(GmailAccount, GmailAccount.id == Email.gmail_account_id)
+            .where(
+                GmailAccount.profile_id == settings.local_profile_id,
+                Email.ai_category.is_not(None),
+            )
+            .distinct()
+            .order_by(Email.ai_category)
+            .limit(100)
+        )
+        categories_result = await session.execute(categories_stmt)
+        existing_categories = [
+            canonicalize_category(str(category)) for (category,) in categories_result.all() if category
+        ]
+
+        taxonomy_stmt = (
+            select(Email.ai_category, Email.ai_subcategory)
+            .join(GmailAccount, GmailAccount.id == Email.gmail_account_id)
+            .where(
+                GmailAccount.profile_id == settings.local_profile_id,
+                Email.ai_category.is_not(None),
+                Email.ai_subcategory.is_not(None),
+            )
+            .group_by(Email.ai_category, Email.ai_subcategory)
+            .order_by(func.count(Email.id).desc())
+            .limit(100)
+        )
+        taxonomy_result = await session.execute(taxonomy_stmt)
+        existing_subcategories = [
+            (canonicalize_category(str(category)), normalize_subcategory_slug(str(subcategory)))
+            for category, subcategory in taxonomy_result.all()
+            if category and subcategory
+        ]
+
         # Check if local Ollama or cloud Gemini is reachable
         ollama_ready = await OllamaService.check_reachability(settings.ollama_base_url)
         # Background enrichment must never send mailbox content to a cloud
@@ -177,6 +218,8 @@ async def _process_batch(
                 body_text=email.body_text,
                 prefer_cloud=use_cloud,
                 priority=False,
+                existing_categories=existing_categories,
+                existing_subcategories=existing_subcategories,
             )
 
             # Defensive sanitization before writing to SQLite/PostgreSQL

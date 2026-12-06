@@ -20,8 +20,15 @@ import {
   isTauriEnvironment,
   startGmailAccountAuthorization,
 } from "./services/desktopService";
-import { EmailItem, AccountItem, AIClassificationMetadata, CategoryKey, SubcategoryKey } from "./types";
-import { classifyEmail, CATEGORY_DEFINITIONS } from "./services/classificationEngine";
+import {
+  EmailItem,
+  AccountItem,
+  AIClassificationMetadata,
+  CategoryKey,
+  SubcategoryKey,
+  CategorySummaryItem,
+} from "./types";
+import { classifyEmail, CATEGORY_DEFINITIONS, humanizeCategorySlug } from "./services/classificationEngine";
 import { secureFetch } from "./services/apiClient";
 import { useMailboxStore } from "./stores/mailboxStore";
 import { useAccountStore } from "./stores/accountStore";
@@ -64,6 +71,40 @@ interface RawEmailDetailResponse extends RawEmailResponse {
   suggested_replies?: string[];
 }
 
+function classifyStoredEmail(item: RawEmailResponse): AIClassificationMetadata {
+  const categoryKey = item.ai_category as CategoryKey | null | undefined;
+  const category = categoryKey ? CATEGORY_DEFINITIONS[categoryKey] : undefined;
+  if (!categoryKey) {
+    return classifyEmail({
+      subject: item.subject,
+      snippet: item.snippet,
+      from_address: item.from_address,
+      from_name: item.from_name,
+      provider_labels: item.provider_labels,
+    });
+  }
+
+  const subcategory = item.ai_subcategory || "direct_correspondence";
+  return {
+    category: categoryKey,
+    category_label: category?.label || humanizeCategorySlug(categoryKey),
+    subcategory,
+    subcategory_label: category?.subcategories[subcategory] || humanizeCategorySlug(subcategory),
+    intent: item.ai_intent || item.snippet || item.subject || "Incoming Message",
+    priority: item.ai_priority || "normal",
+    action_status: item.is_action_required
+      ? "action_required"
+      : item.needs_reply_soon
+        ? "reply_needed"
+        : "none",
+    is_urgent: Boolean(item.is_urgent),
+    needs_reply_soon: Boolean(item.needs_reply_soon),
+    is_action_required: Boolean(item.is_action_required),
+    is_spam_or_suspicious: false,
+    confidence: 0.95,
+  };
+}
+
 interface RawTaskResponse {
   id: string;
   title: string;
@@ -72,6 +113,15 @@ interface RawTaskResponse {
   due_date_evidence: string | null;
   status: ActionItemUI["status"];
   confidence: number | null;
+}
+
+interface EmailCountsResponse {
+  total: number;
+  unread: number;
+  starred: number;
+  urgent: number;
+  action_required: number;
+  reply_soon: number;
 }
 
 export const App: React.FC = () => {
@@ -133,6 +183,8 @@ export const App: React.FC = () => {
 
   // Local component state
   const [tasks, setTasks] = useState<ActionItemUI[]>([]);
+  const [categories, setCategories] = useState<CategorySummaryItem[]>([]);
+  const [emailCounts, setEmailCounts] = useState<EmailCountsResponse | null>(null);
   const [focusedEmailId, setFocusedEmailId] = useState<string | null>(null);
   const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
   const [isDispatchOnlyMode, setIsDispatchOnlyMode] = useState(false);
@@ -202,7 +254,7 @@ export const App: React.FC = () => {
     }
     const loadId = ++latestLoadId.current;
     let scheduledStartupRetry = false;
-    if (!isSilent && emails.length === 0) {
+    if (!isSilent) {
       setIsLoading(true);
     }
     try {
@@ -248,18 +300,47 @@ export const App: React.FC = () => {
         params.set("account_id", currentAccountId);
       }
       if (emailSearchQuery) params.set("q", emailSearchQuery);
+      if (currentView === "stream:unread") {
+        params.set("unread_only", "true");
+      } else if (currentView === "stream:read") {
+        params.set("read_only", "true");
+      } else if (currentView === "action:urgent") {
+        params.set("urgent_only", "true");
+      } else if (currentView === "action:reply_soon") {
+        params.set("reply_soon_only", "true");
+      } else if (currentView === "action:action_req") {
+        params.set("action_required_only", "true");
+      } else if (currentView.startsWith("cat:")) {
+        params.set("category", currentView.slice("cat:".length));
+      } else if (currentView.startsWith("subcat:")) {
+        const [, targetCategory, targetSubcategory] = currentView.split(":");
+        if (targetCategory) params.set("category", targetCategory);
+        if (targetSubcategory) params.set("subcategory", targetSubcategory);
+      }
 
       const emailFetchPromise = currentAccountId
         ? secureFetch<RawEmailResponse[]>(`/emails?${params.toString()}`)
         : secureFetch<RawEmailResponse[]>(`/emails/unified?${params.toString()}`);
+      const categoriesPath = currentAccountId
+        ? `/emails/categories?account_id=${encodeURIComponent(currentAccountId)}`
+        : "/emails/categories";
+      const countsPath = currentAccountId
+        ? `/emails/counts?account_id=${encodeURIComponent(currentAccountId)}`
+        : "/emails/counts";
 
-      const [emailsRes, tasksRes] = await Promise.all([
+      const [emailsRes, tasksRes, categoriesRes, countsRes] = await Promise.all([
         emailFetchPromise,
         secureFetch<RawTaskResponse[]>("/tasks?limit=200"),
+        secureFetch<CategorySummaryItem[]>(categoriesPath),
+        secureFetch<EmailCountsResponse>(countsPath),
       ]);
       if (loadId !== latestLoadId.current) return;
 
       setAccounts(loadedAccounts);
+      setCategories(categoriesRes.ok && Array.isArray(categoriesRes.data) ? categoriesRes.data : []);
+      if (countsRes.ok && countsRes.data) {
+        setEmailCounts(countsRes.data);
+      }
 
       setTasks(
         tasksRes.ok && Array.isArray(tasksRes.data)
@@ -298,39 +379,7 @@ export const App: React.FC = () => {
       if (emailsRes.ok && retrievedEmails.length > 0) {
         const mappedEmails: EmailItem[] = retrievedEmails.map((item) => {
           const matchingAccount = loadedAccounts.find((a) => a.id === item.gmail_account_id);
-          let classification: AIClassificationMetadata;
-
-          if (item.ai_category && CATEGORY_DEFINITIONS[item.ai_category as CategoryKey]) {
-            const catDef = CATEGORY_DEFINITIONS[item.ai_category as CategoryKey];
-            const subcatKey = (item.ai_subcategory || "direct_correspondence") as SubcategoryKey;
-            const subcatLabel = catDef.subcategories[subcatKey] || item.ai_subcategory || "General";
-            classification = {
-              category: item.ai_category as CategoryKey,
-              category_label: catDef.label,
-              subcategory: subcatKey,
-              subcategory_label: subcatLabel,
-              intent: item.ai_intent || item.snippet || item.subject || "Incoming Message",
-              priority: item.ai_priority || "normal",
-              action_status: item.is_action_required
-                ? "action_required"
-                : item.needs_reply_soon
-                ? "reply_needed"
-                : "none",
-              is_urgent: Boolean(item.is_urgent),
-              needs_reply_soon: Boolean(item.needs_reply_soon),
-              is_action_required: Boolean(item.is_action_required),
-              is_spam_or_suspicious: false,
-              confidence: 0.95,
-            };
-          } else {
-            classification = classifyEmail({
-              subject: item.subject,
-              snippet: item.snippet,
-              from_address: item.from_address,
-              from_name: item.from_name,
-              provider_labels: item.provider_labels,
-            });
-          }
+          const classification = classifyStoredEmail(item);
 
           return {
             id: item.id,
@@ -362,7 +411,7 @@ export const App: React.FC = () => {
     } finally {
       if (loadId === latestLoadId.current && !scheduledStartupRetry) setIsLoading(false);
     }
-  }, [emailOffset, emailSearchQuery, selectedAccountId]);
+  }, [emailOffset, emailSearchQuery, selectedAccountId, currentView]);
 
   useEffect(() => {
     if (!isBackendReady) return;
@@ -391,18 +440,21 @@ export const App: React.FC = () => {
   }, [emails, selectedAccountId]);
 
   // Derived counts for sidebar and header
-  const unreadCount = useMemo(() => scopedEmails.filter((e) => e.is_unread).length, [scopedEmails]);
+  const unreadCount = useMemo(
+    () => emailCounts?.unread ?? scopedEmails.filter((e) => e.is_unread).length,
+    [emailCounts, scopedEmails]
+  );
   const urgentCount = useMemo(
-    () => scopedEmails.filter((e) => e.classification?.is_urgent).length,
-    [scopedEmails]
+    () => emailCounts?.urgent ?? scopedEmails.filter((e) => e.classification?.is_urgent).length,
+    [emailCounts, scopedEmails]
   );
   const replySoonCount = useMemo(
-    () => scopedEmails.filter((e) => e.classification?.needs_reply_soon).length,
-    [scopedEmails]
+    () => emailCounts?.reply_soon ?? scopedEmails.filter((e) => e.classification?.needs_reply_soon).length,
+    [emailCounts, scopedEmails]
   );
   const actionReqCount = useMemo(
-    () => scopedEmails.filter((e) => e.classification?.is_action_required).length,
-    [scopedEmails]
+    () => emailCounts?.action_required ?? scopedEmails.filter((e) => e.classification?.is_action_required).length,
+    [emailCounts, scopedEmails]
   );
   const pendingTasksCount = useMemo(
     () => tasks.filter((t) => t.status !== "completed" && t.status !== "dismissed").length,
@@ -428,8 +480,8 @@ export const App: React.FC = () => {
       }
 
       if (currentView.startsWith("subcat:")) {
-        const targetSubcat = currentView.replace("subcat:", "");
-        if (intel?.subcategory !== targetSubcat) return false;
+        const [, targetCategory, targetSubcategory] = currentView.split(":");
+        if (intel?.category !== targetCategory || intel?.subcategory !== targetSubcategory) return false;
       }
 
       // 2. Quick Filter Chip filter
@@ -945,13 +997,7 @@ export const App: React.FC = () => {
       body_html_sanitized: email.body_html_sanitized,
       recipients: email.recipients || [],
       attachments: email.attachments || [],
-      classification: classifyEmail({
-        subject: email.subject,
-        snippet: email.snippet,
-        from_address: email.from_address,
-        from_name: email.from_name,
-        provider_labels: email.provider_labels,
-      }),
+      classification: classifyStoredEmail(email),
     });
     setIsAssistantOpen(false);
     setIsBrainConsoleOpen(false);
@@ -1130,9 +1176,11 @@ export const App: React.FC = () => {
           onSelectView={(view) => {
             setIsBrainConsoleOpen(false);
             setCurrentView(view);
+            setEmailOffset(0);
             setSelectedEmail(null);
           }}
           accounts={accounts}
+          categories={categories}
           selectedAccountId={selectedAccountId}
           onSelectAccount={(accId) => {
             setIsBrainConsoleOpen(false);

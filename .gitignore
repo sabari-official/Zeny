@@ -7,7 +7,6 @@ secrets/
 *.pem
 *.pfx
 *.p12
-.aura_desktop_profile/
 
 # Runtime data, databases, logs, and backups
 data/
@@ -41,30 +40,5 @@ dist/
 # Editor and OS files
 .vscode/
 .idea/
-.gemini/
-.codex/
-.tmp/
 .DS_Store
 Thumbs.db
-
-# Internal design, planning, and local-only scripts/docs
-.impeccable/
-replica/
-docs/
-manual-setup/
-/ARCHITECTURE.md
-/CODING_AGENT_MASTER_PROMPT.md
-/DESIGN.md
-/INSTALLATION_GUIDE.md
-/MANIFEST.json
-/PRODUCT.md
-/RELEASE_NOTES_v0.1.0.md
-/ROADMAP.md
-/USER_GUIDE.md
-scripts/check_target.ps1
-scripts/generate_zeny_assets.py
-scripts/migrate_columns.py
-/package_app.cmd
-/package_app.ps1
-/start_dev.cmd
-/start_dev.ps1

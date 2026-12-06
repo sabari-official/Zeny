@@ -72,6 +72,13 @@ export const CATEGORY_DEFINITIONS: Record<
   },
 };
 
+export function humanizeCategorySlug(slug: string): string {
+  return slug
+    .replace(/[_-]+/g, " ")
+    .trim()
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
 export function classifyEmail(email: {
   subject?: string | null;
   snippet?: string | null;

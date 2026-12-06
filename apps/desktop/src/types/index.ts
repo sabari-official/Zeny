@@ -1,40 +1,6 @@
-export type CategoryKey =
-  | "career_and_professional"
-  | "education_and_academics"
-  | "development_and_projects"
-  | "finance_and_billing"
-  | "commerce_and_orders"
-  | "personal_and_social"
-  | "security_and_system";
+export type CategoryKey = string;
 
-export type SubcategoryKey =
-  // Career & Professional
-  | "jobs_and_placements"
-  | "interviews_and_assessments"
-  | "internships_and_training"
-  | "freelance_and_clients"
-  // Education & Academics
-  | "university_and_campus"
-  | "courses_and_certifications"
-  | "exams_and_assignments"
-  // Development & Projects
-  | "github_and_reviews"
-  | "cicd_and_deployments"
-  | "developer_communities"
-  // Finance & Billing
-  | "invoices_and_receipts"
-  | "banking_and_wallets"
-  | "subscriptions_and_bills"
-  // Commerce & Orders
-  | "purchases_and_orders"
-  | "shipping_and_delivery"
-  | "promotions_and_offers"
-  // Personal & Social
-  | "direct_correspondence"
-  | "social_networks"
-  // Security & System
-  | "login_alerts_and_2fa"
-  | "permissions_and_oauth";
+export type SubcategoryKey = string;
 
 export interface AIClassificationMetadata {
   category: CategoryKey | string;
@@ -61,6 +27,13 @@ export interface CategorySummaryItem {
   total_count: number;
   unread_count: number;
   urgent_count: number;
+  subcategories: Array<{
+    subcategory: string;
+    label: string;
+    total_count: number;
+    unread_count: number;
+    urgent_count: number;
+  }>;
 }
 
 export interface AccountItem {

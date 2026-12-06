@@ -14,7 +14,11 @@ from backend.app.db.repositories.email_repository import EmailRepository
 from backend.app.db.session import get_db
 from backend.app.models.account import GmailAccount
 from backend.app.models.email import Email
-from backend.app.services.ai.email_intelligence import EmailIntelligenceService
+from backend.app.services.ai.email_intelligence import (
+    EmailIntelligenceService,
+    canonicalize_category,
+    normalize_subcategory_slug,
+)
 from backend.app.services.gmail.outbound import modify_remote_gmail_labels
 
 router = APIRouter(tags=["Emails"])
@@ -73,6 +77,14 @@ class EmailCountsResponse(BaseModel):
     reply_soon: int
 
 
+class SubcategorySummaryItem(BaseModel):
+    subcategory: str
+    label: str
+    total_count: int
+    unread_count: int
+    urgent_count: int
+
+
 class CategorySummaryItem(BaseModel):
     category: str
     label: str
@@ -80,6 +92,7 @@ class CategorySummaryItem(BaseModel):
     total_count: int
     unread_count: int
     urgent_count: int
+    subcategories: list[SubcategorySummaryItem]
 
 
 def _format_utc_iso(dt: datetime | None) -> str:
@@ -103,8 +116,8 @@ def _serialize_email_item(e: Email) -> EmailListItem:
         is_unread=e.is_unread,
         is_starred=e.is_starred,
         provider_labels=e.provider_labels or [],
-        ai_category=e.ai_category,
-        ai_subcategory=e.ai_subcategory,
+        ai_category=canonicalize_category(str(e.ai_category)) if e.ai_category else None,
+        ai_subcategory=normalize_subcategory_slug(str(e.ai_subcategory)) if e.ai_subcategory else None,
         ai_priority=e.ai_priority,
         ai_intent=e.ai_intent,
         ai_summary=e.ai_summary,
@@ -150,13 +163,94 @@ async def _apply_remote_gmail_labels(
         )
 
 
+async def _resolve_matching_taxonomy_values(
+    db: AsyncSession,
+    account_ids: list[uuid.UUID],
+    category: str | None,
+    subcategory: str | None,
+) -> tuple[list[str] | None, list[str] | None]:
+    """Map canonical category/subcategory filters back to matching stored column values."""
+    ai_categories: list[str] | None = None
+    ai_subcategories: list[str] | None = None
+
+    if category and category.strip():
+        target_category = canonicalize_category(category.strip())
+        cat_rows = await db.execute(
+            select(Email.ai_category)
+            .where(Email.gmail_account_id.in_(account_ids), Email.ai_category.isnot(None))
+            .distinct()
+        )
+        ai_categories = [
+            str(raw)
+            for (raw,) in cat_rows.all()
+            if raw and canonicalize_category(str(raw)) == target_category
+        ]
+
+    if subcategory and subcategory.strip():
+        target_subcategory = normalize_subcategory_slug(subcategory.strip())
+        sub_rows = await db.execute(
+            select(Email.ai_subcategory)
+            .where(Email.gmail_account_id.in_(account_ids), Email.ai_subcategory.isnot(None))
+            .distinct()
+        )
+        ai_subcategories = [
+            str(raw)
+            for (raw,) in sub_rows.all()
+            if raw and normalize_subcategory_slug(str(raw)) == target_subcategory
+        ]
+
+    return ai_categories, ai_subcategories
+
+
+async def _list_filtered_emails(
+    *,
+    db: AsyncSession,
+    account_ids: list[uuid.UUID],
+    limit: int,
+    offset: int,
+    unread_only: bool,
+    read_only: bool,
+    urgent_only: bool,
+    reply_soon_only: bool,
+    action_required_only: bool,
+    q: str | None,
+    category: str | None,
+    subcategory: str | None,
+) -> list[EmailListItem]:
+    if not account_ids:
+        return []
+    ai_categories, ai_subcategories = await _resolve_matching_taxonomy_values(
+        db, account_ids, category, subcategory
+    )
+    repo = EmailRepository(db)
+    emails = await repo.list_emails_for_accounts(
+        account_ids=account_ids,
+        limit=limit,
+        offset=offset,
+        unread_only=unread_only,
+        read_only=read_only,
+        urgent_only=urgent_only,
+        reply_soon_only=reply_soon_only,
+        action_required_only=action_required_only,
+        ai_categories=ai_categories,
+        ai_subcategories=ai_subcategories,
+        search_query=q.strip() if q and q.strip() else None,
+    )
+    return [_serialize_email_item(e) for e in emails]
+
+
 @router.get("/emails/unified", response_model=list[EmailListItem])
 async def list_unified_emails(
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
     unread_only: bool = Query(False),
+    read_only: bool = Query(False),
+    urgent_only: bool = Query(False),
+    reply_soon_only: bool = Query(False),
+    action_required_only: bool = Query(False),
     q: str | None = Query(None, max_length=200),
-    category: str | None = Query(None),
+    category: str | None = Query(None, max_length=100),
+    subcategory: str | None = Query(None, max_length=100),
     db: AsyncSession = Depends(get_db),
 ) -> list[EmailListItem]:
     """Retrieves paginated emails globally unified across all authorized Gmail accounts."""
@@ -166,67 +260,21 @@ async def list_unified_emails(
             GmailAccount.status == "active",
         )
     )
-    account_ids = accts_res.scalars().all()
-    if not account_ids:
-        return []
-
-    stmt = select(Email).where(Email.gmail_account_id.in_(account_ids))
-    if unread_only:
-        stmt = stmt.where(Email.is_unread.is_(True))
-    if category and isinstance(category, str) and category.strip():
-        stmt = stmt.where(Email.ai_category == category.strip())
-    if q and q.strip():
-        import re
-
-        from sqlalchemy import text
-
-        from backend.app.db.session import is_postgres, is_sqlite
-
-        clean_q = re.sub(r"[^\w\s]", "", q.strip())
-        if clean_q:
-            words = [w for w in clean_q.split() if w]
-            matching_ids = []
-            try:
-                if is_sqlite() and words:
-                    match_expr = " AND ".join(f'"{word}"*' for word in words)
-                    fts_res = await db.execute(
-                        text("SELECT email_id FROM emails_fts WHERE emails_fts MATCH :match_expr LIMIT 200"),
-                        {"match_expr": match_expr},
-                    )
-                    matching_ids = [row[0] for row in fts_res.fetchall()]
-                elif is_postgres() and words:
-                    fts_res = await db.execute(
-                        text(
-                            """
-                            SELECT id FROM emails 
-                            WHERE to_tsvector('english', 
-                                coalesce(subject, '') || ' ' || 
-                                coalesce(body_text, '') || ' ' || 
-                                coalesce(from_name, '') || ' ' || 
-                                coalesce(from_address, ''))
-                                  @@ plainto_tsquery('english', :match_expr)
-                            LIMIT 200
-                            """
-                        ),
-                        {"match_expr": clean_q},
-                    )
-                    matching_ids = [str(row[0]) for row in fts_res.fetchall()]
-            except Exception:
-                matching_ids = []
-
-            if matching_ids:
-                stmt = stmt.where(Email.id.in_(matching_ids))
-            else:
-                pattern = f"%{clean_q}%"
-                stmt = stmt.where(
-                    (Email.subject.ilike(pattern))
-                    | (Email.from_name.ilike(pattern))
-                    | (Email.from_address.ilike(pattern))
-                    | (Email.snippet.ilike(pattern))
-                )
-    stmt = stmt.order_by(Email.internal_date.desc()).offset(offset).limit(limit)
-    res = await db.execute(stmt)
-    return [_serialize_email_item(e) for e in res.scalars().all()]
+    account_ids = list(accts_res.scalars().all())
+    return await _list_filtered_emails(
+        db=db,
+        account_ids=account_ids,
+        limit=limit,
+        offset=offset,
+        unread_only=unread_only,
+        read_only=read_only,
+        urgent_only=urgent_only,
+        reply_soon_only=reply_soon_only,
+        action_required_only=action_required_only,
+        q=q,
+        category=category,
+        subcategory=subcategory,
+    )
 
 
 @router.get("/emails/counts", response_model=EmailCountsResponse)
@@ -352,78 +400,59 @@ async def list_email_categories(
         "education_and_academics": ("Campus & Learning", "📚"),
     }
 
-    def canonical_cat(slug: str) -> str:
-        s = slug.lower().strip()
-        if any(k in s for k in ("career", "job", "hiring", "placement", "interview", "resume", "internship")):
-            return "career_and_professional"
-        if any(k in s for k in ("education", "academic", "course", "campus", "exam", "university", "learning")):
-            return "education_and_academics"
-        if any(
-            k in s
-            for k in (
-                "development",
-                "devops",
-                "cloud",
-                "tech",
-                "tool",
-                "project",
-                "code",
-                "github",
-                "bug",
-                "software",
-                "pipeline",
-            )
-        ):
-            return "development_and_projects"
-        if any(
-            k in s
-            for k in (
-                "finance",
-                "billing",
-                "bank",
-                "bill",
-                "money",
-                "pay",
-                "tax",
-                "invoice",
-                "receipt",
-            )
-        ):
-            return "finance_and_billing"
-        if any(
-            k in s
-            for k in (
-                "commerce",
-                "order",
-                "shop",
-                "deliver",
-                "shipping",
-                "cart",
-                "store",
-                "purchase",
-            )
-        ):
-            return "commerce_and_orders"
-        if any(k in s for k in ("security", "alert", "auth", "2fa", "login", "password", "system")):
-            return "security_and_system"
-        if s in CATEGORY_METADATA:
-            return s
-        return "personal_and_social"
-
-    stats_map: dict[str, dict[str, int]] = {k: {"total": 0, "unread": 0, "urgent": 0} for k in CATEGORY_METADATA}
+    stats_map: dict[str, dict[str, int]] = {}
 
     for cat_slug, total, unread, urgent in rows:
         if not cat_slug:
             continue
-        c_slug = canonical_cat(str(cat_slug))
-        if c_slug in stats_map:
-            stats_map[c_slug]["total"] += int(total or 0)
-            stats_map[c_slug]["unread"] += int(unread or 0)
-            stats_map[c_slug]["urgent"] += int(urgent or 0)
+        c_slug = canonicalize_category(str(cat_slug))
+        counts = stats_map.setdefault(c_slug, {"total": 0, "unread": 0, "urgent": 0})
+        counts["total"] += int(total or 0)
+        counts["unread"] += int(unread or 0)
+        counts["urgent"] += int(urgent or 0)
+
+    subcategory_stmt = (
+        select(
+            Email.ai_category,
+            Email.ai_subcategory,
+            func.count(Email.id).label("total_count"),
+            func.sum(case((Email.is_unread.is_(True), 1), else_=0)).label("unread_count"),
+            func.sum(case((Email.is_urgent.is_(True), 1), else_=0)).label("urgent_count"),
+        )
+        .where(
+            Email.gmail_account_id.in_(account_ids),
+            Email.ai_category.isnot(None),
+            Email.ai_subcategory.isnot(None),
+        )
+        .group_by(Email.ai_category, Email.ai_subcategory)
+        .order_by(func.count(Email.id).desc())
+    )
+    subcategory_result = await db.execute(subcategory_stmt)
+    subcategories_by_category: dict[str, dict[str, dict[str, int]]] = {}
+    for cat_slug, subcategory_slug, total, unread, urgent in subcategory_result.all():
+        if not cat_slug or not subcategory_slug:
+            continue
+        category_slug = canonicalize_category(str(cat_slug))
+        subcategory = normalize_subcategory_slug(str(subcategory_slug))
+        counts = subcategories_by_category.setdefault(category_slug, {}).setdefault(
+            subcategory,
+            {"total": 0, "unread": 0, "urgent": 0},
+        )
+        counts["total"] += int(total or 0)
+        counts["unread"] += int(unread or 0)
+        counts["urgent"] += int(urgent or 0)
 
     result: list[CategorySummaryItem] = []
-    for slug, (label, emoji) in CATEGORY_METADATA.items():
-        stats = stats_map[slug]
+    category_slugs = sorted(
+        set(stats_map) | set(subcategories_by_category),
+        key=lambda slug: (-stats_map.get(slug, {}).get("total", 0), slug),
+    )
+    for slug in category_slugs:
+        stats = stats_map.get(slug, {"total": 0, "unread": 0, "urgent": 0})
+        label, emoji = CATEGORY_METADATA.get(
+            slug,
+            (" ".join(word.capitalize() for word in slug.split("_") if word), "📁"),
+        )
         result.append(
             CategorySummaryItem(
                 category=slug,
@@ -432,6 +461,19 @@ async def list_email_categories(
                 total_count=stats["total"],
                 unread_count=stats["unread"],
                 urgent_count=stats["urgent"],
+                subcategories=[
+                    SubcategorySummaryItem(
+                        subcategory=subcategory,
+                        label=" ".join(word.capitalize() for word in subcategory.split("_") if word),
+                        total_count=counts["total"],
+                        unread_count=counts["unread"],
+                        urgent_count=counts["urgent"],
+                    )
+                    for subcategory, counts in sorted(
+                        subcategories_by_category.get(slug, {}).items(),
+                        key=lambda item: (-item[1]["total"], item[0]),
+                    )
+                ],
             )
         )
     return result
@@ -552,6 +594,40 @@ async def get_email_ai_summary(
     """Generates on-demand smart summary and suggested reply options."""
     email = await _get_owned_email(db, account_id, email_id)
 
+    existing_category_result = await db.execute(
+        select(Email.ai_category)
+        .join(GmailAccount, GmailAccount.id == Email.gmail_account_id)
+        .where(
+            GmailAccount.profile_id == settings.local_profile_id,
+            Email.ai_category.isnot(None),
+        )
+        .distinct()
+        .order_by(Email.ai_category)
+        .limit(100)
+    )
+    existing_categories = [
+        canonicalize_category(str(category))
+        for (category,) in existing_category_result.all()
+        if category
+    ]
+    existing_subcategory_result = await db.execute(
+        select(Email.ai_category, Email.ai_subcategory)
+        .join(GmailAccount, GmailAccount.id == Email.gmail_account_id)
+        .where(
+            GmailAccount.profile_id == settings.local_profile_id,
+            Email.ai_category.isnot(None),
+            Email.ai_subcategory.isnot(None),
+        )
+        .group_by(Email.ai_category, Email.ai_subcategory)
+        .order_by(func.count(Email.id).desc())
+        .limit(100)
+    )
+    existing_subcategories = [
+        (canonicalize_category(str(category)), normalize_subcategory_slug(str(subcategory)))
+        for category, subcategory in existing_subcategory_result.all()
+        if category and subcategory
+    ]
+
     # Generate or return cached analysis
     analysis = await EmailIntelligenceService.analyze_email(
         subject=email.subject,
@@ -559,6 +635,8 @@ async def get_email_ai_summary(
         from_address=email.from_address,
         snippet=email.snippet,
         body_text=email.body_text,
+        existing_categories=existing_categories,
+        existing_subcategories=existing_subcategories,
     )
 
     # Cache update
@@ -586,21 +664,32 @@ async def list_emails(
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
     unread_only: bool = Query(False),
+    read_only: bool = Query(False),
+    urgent_only: bool = Query(False),
+    reply_soon_only: bool = Query(False),
+    action_required_only: bool = Query(False),
     q: str | None = Query(None, max_length=200),
+    category: str | None = Query(None, max_length=100),
+    subcategory: str | None = Query(None, max_length=100),
     db: AsyncSession = Depends(get_db),
 ) -> list[EmailListItem]:
     """Lists emails strictly scoped to the explicitly selected account."""
     if await get_profile_account(db, account_id) is None:
         return []
-    repo = EmailRepository(db)
-    emails = await repo.list_emails(
-        account_id=account_id,
+    return await _list_filtered_emails(
+        db=db,
+        account_ids=[account_id],
         limit=limit,
         offset=offset,
         unread_only=unread_only,
-        search_query=q.strip() if q and q.strip() else None,
+        read_only=read_only,
+        urgent_only=urgent_only,
+        reply_soon_only=reply_soon_only,
+        action_required_only=action_required_only,
+        q=q,
+        category=category,
+        subcategory=subcategory,
     )
-    return [_serialize_email_item(e) for e in emails]
 
 
 @router.get("/emails/{email_id}", response_model=EmailDetailResponse)

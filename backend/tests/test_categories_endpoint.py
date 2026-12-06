@@ -71,3 +71,72 @@ async def test_categories_endpoint(client, db_session, auth_headers):
     assert categories["finance_and_billing"]["label"] == "Banking & Bills"
     assert categories["finance_and_billing"]["emoji"] == "💳"
     assert categories["finance_and_billing"]["unread_count"] == 0
+
+
+@pytest.mark.asyncio
+async def test_email_list_filters_by_canonical_category_and_subcategory(client, db_session, auth_headers):
+    account_id = uuid.uuid4()
+    account = GmailAccount(
+        id=account_id,
+        profile_id=settings.local_profile_id,
+        user_id=uuid.uuid4(),
+        email_address="filter@example.com",
+        status="active",
+    )
+    db_session.add(account)
+
+    thread = EmailThread(
+        id=uuid.uuid4(),
+        gmail_account_id=account_id,
+        gmail_thread_id="t-filter",
+    )
+    db_session.add(thread)
+
+    e1 = Email(
+        id=uuid.uuid4(),
+        gmail_account_id=account_id,
+        thread_id=thread.id,
+        gmail_message_id="m-cv",
+        internal_date=datetime(2026, 11, 16, 9, 15, tzinfo=UTC),
+        from_address="tcs@example.com",
+        subject="Deadline extended for TCS CodeVita 14",
+        content_hash="h-cv",
+        is_unread=False,
+        is_urgent=False,
+        ai_category="career_and_professional",
+        ai_subcategory="code_vita",
+    )
+    e2 = Email(
+        id=uuid.uuid4(),
+        gmail_account_id=account_id,
+        thread_id=thread.id,
+        gmail_message_id="m-course",
+        internal_date=datetime(2026, 11, 17, 9, 15, tzinfo=UTC),
+        from_address="edu@example.com",
+        subject="AI Skilling Course Invite",
+        content_hash="h-course",
+        is_unread=True,
+        is_urgent=False,
+        ai_category="education_and_academics",
+        ai_subcategory="AI Skilling Course",
+    )
+    db_session.add_all([e1, e2])
+    await db_session.commit()
+
+    unified_res = await client.get(
+        "/api/v1/emails/unified?category=career_and_professional&subcategory=code_vita",
+        headers=auth_headers,
+    )
+    assert unified_res.status_code == 200
+    unified_data = unified_res.json()
+    assert [item["subject"] for item in unified_data] == ["Deadline extended for TCS CodeVita 14"]
+
+    scoped_res = await client.get(
+        f"/api/v1/emails?account_id={account_id}&category=education_and_academics&subcategory=ai_skilling_course",
+        headers=auth_headers,
+    )
+    assert scoped_res.status_code == 200
+    scoped_data = scoped_res.json()
+    assert len(scoped_data) == 1
+    assert scoped_data[0]["subject"] == "AI Skilling Course Invite"
+    assert scoped_data[0]["ai_subcategory"] == "ai_skilling_course"

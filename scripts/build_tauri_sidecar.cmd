@@ -23,13 +23,18 @@ if "%~1"=="--if-needed" (
   )
 )
 
-set "PYINSTALLER=%REPO_ROOT%\.venv\Scripts\pyinstaller.exe"
-if not exist "%PYINSTALLER%" (
+set "VENV_PYTHON=%REPO_ROOT%\.venv\Scripts\python.exe"
+if not exist "%VENV_PYTHON%" (
+  echo Project virtual environment Python is missing at %VENV_PYTHON%.
+  exit /b 1
+)
+"%VENV_PYTHON%" -m PyInstaller --version >nul 2>&1
+if errorlevel 1 (
   echo PyInstaller is missing from the project virtual environment.
   exit /b 1
 )
 if not exist "%REPO_ROOT%\src-tauri\binaries" mkdir "%REPO_ROOT%\src-tauri\binaries"
-"%PYINSTALLER%" --noconfirm --clean --distpath "%REPO_ROOT%\build\tauri_sidecar" "%REPO_ROOT%\backend_sidecar.spec"
+"%VENV_PYTHON%" -m PyInstaller --noconfirm --clean --distpath "%REPO_ROOT%\build\tauri_sidecar" "%REPO_ROOT%\backend_sidecar.spec"
 if errorlevel 1 exit /b 1
 copy /Y "%REPO_ROOT%\build\tauri_sidecar\gmail_agent_backend.exe" "%TARGET_BIN%" >nul
 if errorlevel 1 exit /b 1

@@ -261,33 +261,60 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <div className="space-y-0.5">
                 {categories && categories.length > 0 ? (
                   categories.map((cat) => {
+                    const isExpanded = Boolean(expandedCategories[cat.category]);
                     const isCatActive = currentView === `cat:${cat.category}`;
                     return (
-                      <button
-                        key={cat.category}
-                        type="button"
-                        onClick={() => onSelectView(`cat:${cat.category}`)}
-                        className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs transition-colors cursor-pointer ${isCatActive
-                            ? "bg-primary text-primary-foreground font-bold shadow-2xs"
-                            : "text-muted-foreground hover:text-foreground hover:bg-muted"
-                          }`}
-                      >
-                        <div className="flex items-center gap-2 truncate">
-                          <span className="text-sm shrink-0">{cat.emoji}</span>
-                          <span className="truncate font-medium">{cat.label}</span>
+                      <div key={cat.category} className="flex flex-col">
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => onSelectView(`cat:${cat.category}`)}
+                            className={`min-w-0 flex-1 flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs transition-colors cursor-pointer ${isCatActive
+                                ? "bg-primary text-primary-foreground font-bold shadow-2xs"
+                                : "text-muted-foreground hover:text-foreground hover:bg-muted"
+                              }`}
+                          >
+                            <span className="flex items-center gap-2 truncate">
+                              <span className="text-sm shrink-0">{cat.emoji}</span>
+                              <span className="truncate font-medium">{cat.label}</span>
+                            </span>
+                            <span className="text-[11px] font-semibold text-muted-foreground tabular-nums">
+                              {cat.total_count}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`${isExpanded ? "Collapse" : "Expand"} ${cat.label} specific categories`}
+                            aria-expanded={isExpanded}
+                            onClick={(event) => toggleCategory(cat.category, event)}
+                            className="p-1 rounded-lg text-muted-foreground hover:bg-muted"
+                          >
+                            {isExpanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                          </button>
                         </div>
-                        <div className="flex items-center gap-1.5">
-                          {cat.unread_count > 0 && (
-                            <span
-                              className="w-2 h-2 rounded-full bg-primary shrink-0"
-                              title={`${cat.unread_count} unread`}
-                            />
-                          )}
-                          <span className="text-[11px] font-semibold text-muted-foreground tabular-nums">
-                            {cat.total_count}
-                          </span>
-                        </div>
-                      </button>
+                        {isExpanded && cat.subcategories.length > 0 && (
+                          <div className="pl-6 py-0.5 space-y-0.5 border-l border-border ml-3 mt-0.5">
+                            {cat.subcategories.map((subcategory) => {
+                              const viewId = `subcat:${cat.category}:${subcategory.subcategory}`;
+                              const isSubcategoryActive = currentView === viewId;
+                              return (
+                                <button
+                                  key={subcategory.subcategory}
+                                  type="button"
+                                  onClick={() => onSelectView(viewId)}
+                                  className={`w-full flex items-center justify-between text-left px-2 py-1 rounded-lg text-[11px] truncate transition-colors ${isSubcategoryActive
+                                      ? "text-primary bg-primary/10 font-bold"
+                                      : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
+                                    }`}
+                                >
+                                  <span className="truncate">{subcategory.label}</span>
+                                  <span className="ml-2 shrink-0 tabular-nums">{subcategory.total_count}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
                     );
                   })
                 ) : (
@@ -336,12 +363,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         {isExpanded && (
                           <div className="pl-6 py-0.5 space-y-0.5 border-l border-border ml-3 mt-0.5">
                             {Object.entries(catData.subcategories).map(([subKey, subLabel]) => {
-                              const isSubActive = currentView === `subcat:${subKey}`;
+                              const subcategoryView = `subcat:${catKey}:${subKey}`;
+                              const isSubActive = currentView === subcategoryView;
                               return (
                                 <button
                                   key={subKey}
                                   type="button"
-                                  onClick={() => onSelectView(`subcat:${subKey}`)}
+                                  onClick={() => onSelectView(subcategoryView)}
                                   className={`w-full text-left px-2 py-1 rounded-lg text-[11px] truncate block transition-colors ${isSubActive
                                       ? "text-primary bg-primary/10 font-bold"
                                       : "text-muted-foreground hover:text-foreground hover:bg-muted/60"

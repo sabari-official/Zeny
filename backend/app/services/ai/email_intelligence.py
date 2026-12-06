@@ -18,11 +18,16 @@ logger = get_logger("zeny.ai.intelligence")
 
 CATEGORIZATION_PROMPT = """You are an intelligent executive email assistant.
 Analyze the email and produce a JSON response conforming strictly to the requested schema.
-Categorize the email accurately. Choose a canonical category slug from the list below,
-or create a descriptive snake_case slug such as travel_and_trips or health_and_wellness.
-Canonical slugs: career_and_professional, education_and_academics,
-development_and_projects, finance_and_billing, commerce_and_orders,
-personal_and_social, security_and_system.
+Choose the best existing broad category when one fits. If none fits, create a new concise,
+reusable snake_case broad category based on the email topic. Under it, choose an existing
+specific category when one fits, or create a concise, reusable specific category.
+Do not create categories unique to one sender or one individual message. For example, use
+travel as the broad category and flight_bookings as a specific category when those topics
+are not represented yet. Reuse existing category names by meaning, not just exact words.
+Existing broad categories:
+{existing_categories}
+Existing broad and specific category pairs:
+{existing_subcategories}
 
 Schema:
 {
@@ -42,8 +47,19 @@ Respond ONLY with valid JSON. Do not wrap in markdown quotes if possible.
 """
 
 
+def normalize_category_slug(value: str, fallback: str = "general") -> str:
+    """Normalize model-created category names into stable reusable slugs."""
+    slug = re.sub(r"[^a-z0-9]+", "_", value.lower()).strip("_")
+    return slug[:50].strip("_") or fallback
+
+
+def normalize_subcategory_slug(value: str) -> str:
+    """Normalize model-created specific categories into stable reusable slugs."""
+    return normalize_category_slug(value, fallback="general")
+
+
 def canonicalize_category(slug: str) -> str:
-    """Enforces strict mapping into the 7 core executive categories."""
+    """Reuse the seven established broad categories and preserve new valid categories."""
     s = slug.lower().strip()
     if any(k in s for k in ("career", "job", "hiring", "placement", "interview", "resume", "internship")):
         return "career_and_professional"
@@ -72,7 +88,7 @@ def canonicalize_category(slug: str) -> str:
         return "commerce_and_orders"
     if any(k in s for k in ("security", "alert", "auth", "2fa", "login", "password", "system")):
         return "security_and_system"
-    return "personal_and_social"
+    return normalize_category_slug(s, fallback="personal_and_social")
 
 
 class EmailIntelligenceService:
@@ -104,6 +120,8 @@ class EmailIntelligenceService:
         body_text: str | None,
         prefer_cloud: bool = False,
         priority: bool = True,
+        existing_categories: list[str] | None = None,
+        existing_subcategories: list[tuple[str, str]] | None = None,
     ) -> dict[str, Any]:
         """Analyzes an email to extract categorization, summary, priority, and suggested replies."""
         email_content = (
@@ -112,8 +130,20 @@ class EmailIntelligenceService:
             f"Content:\n{(body_text or snippet or '')[:1200]}"
         )
 
+        available_categories = sorted(set(existing_categories or []))
+        category_context = "\n".join(f"- {category}" for category in available_categories) or "(None yet)"
+        available_subcategories = existing_subcategories or []
+        subcategory_context = (
+            "\n".join(f"- {category}: {subcategory}" for category, subcategory in available_subcategories)
+            or "(No specific categories exist yet.)"
+        )
         messages = [
-            {"role": "system", "content": CATEGORIZATION_PROMPT},
+            {
+                "role": "system",
+                "content": CATEGORIZATION_PROMPT.replace("{existing_categories}", category_context).replace(
+                    "{existing_subcategories}", subcategory_context
+                ),
+            },
             {"role": "user", "content": email_content},
         ]
 
@@ -203,9 +233,9 @@ class EmailIntelligenceService:
             if len(intent) > 255:
                 intent = intent[:252] + "..."
 
-            # Sanitize category and subcategory (strictly enforce 7 core categories)
-            category = canonicalize_category(str(parsed.get("category", "personal_and_social")).strip())[:50]
-            subcategory = str(parsed.get("subcategory", "direct_correspondence")).strip()[:50]
+            # Reuse established broad categories while retaining new normalized category slugs.
+            category = canonicalize_category(str(parsed.get("category") or "personal_and_social"))[:50]
+            subcategory = normalize_subcategory_slug(str(parsed.get("subcategory") or "general"))
 
             # Sanitize priority
             priority = str(parsed.get("priority", "normal")).strip().lower()
