@@ -64,3 +64,5 @@ manual-setup/
 scripts/check_target.ps1
 scripts/generate_zeny_assets.py
 scripts/migrate_columns.py
+/package_app.ps1
+/start_dev.ps1
