@@ -34,7 +34,7 @@ Zeny brings Gmail, mailbox search, summaries, and an evidence-grounded assistant
 ## Architecture
 
 <p align="center">
-  <img src="assets/zeny-architecture.svg" alt="Zeny architecture: Tauri desktop, React interface, local FastAPI sidecar, Gmail, Ollama, optional Gemini, and SQLite storage" width="100%" />
+  <img src="assets/branding/zeny-architecture.svg" alt="Zeny architecture: Tauri desktop, React interface, local FastAPI sidecar, Gmail, Ollama, optional Gemini, and SQLite storage" width="100%" />
 </p>
 
 ### Application layers
